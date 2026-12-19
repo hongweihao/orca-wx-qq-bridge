@@ -1,0 +1,2077 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>微信 &amp; QQ Bridge</title>
+  <style>
+    :root {
+      --wx-green: #07c160;
+      --qq-blue: #12b7f5;
+      --warn-amber: #f59e0b;
+      --err-red: #ef4444;
+      --radius-sm: calc(var(--orca-radius, 8px) * 0.75);
+      --radius-md: var(--orca-radius, 8px);
+      --radius-lg: calc(var(--orca-radius, 8px) * 1.4);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      width: 100%;
+      min-height: 100%;
+      background: var(--orca-background, #ffffff);
+      color: var(--orca-foreground, #111827);
+      font-family: var(--orca-font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+      font-size: 13px;
+      line-height: 1.45;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, select {
+      font-family: inherit;
+      font-size: 13px;
+      color: inherit;
+    }
+
+    .app {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 12px;
+      width: 100%;
+      max-width: 100%;
+    }
+
+    /* Top Minimal Header */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .brand-icon {
+      width: 22px;
+      height: 22px;
+      border-radius: 6px;
+      background: var(--orca-primary, #2563eb);
+      color: var(--orca-primary-foreground, #ffffff);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+
+    .icon-btn {
+      position: relative;
+      width: 28px;
+      height: 28px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--orca-muted-foreground, #6b7280);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+
+    .icon-btn:hover {
+      background: var(--orca-muted, rgba(128, 128, 128, 0.12));
+      color: var(--orca-foreground, #111827);
+    }
+
+    .icon-btn.active {
+      background: var(--orca-secondary, rgba(128, 128, 128, 0.15));
+      color: var(--orca-foreground, #111827);
+      border-color: var(--orca-border, rgba(128, 128, 128, 0.2));
+    }
+
+    .badge-dot {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--err-red);
+    }
+
+    /* Dual Channel Pill Switcher */
+    .channel-pills {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding: 3px;
+      border-radius: calc(var(--radius-md) + 2px);
+      background: var(--orca-muted, rgba(128, 128, 128, 0.1));
+      border: 1px solid var(--orca-border, rgba(128, 128, 128, 0.16));
+    }
+
+    .channel-pill {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 6px 8px;
+      border-radius: var(--radius-md);
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--orca-muted-foreground, #6b7280);
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      min-width: 0;
+      transition: all 140ms ease;
+    }
+
+    .channel-pill:hover {
+      color: var(--orca-foreground, #111827);
+    }
+
+    .channel-pill.active {
+      background: var(--orca-card, #ffffff);
+      color: var(--orca-foreground, #111827);
+      border-color: var(--orca-border, rgba(128, 128, 128, 0.2));
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+      font-weight: 600;
+    }
+
+    .pill-text {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      flex-shrink: 0;
+      background: var(--orca-muted-foreground, #9ca3af);
+    }
+    .dot.wx-on { background: var(--wx-green); box-shadow: 0 0 0 2px rgba(7, 193, 96, 0.2); }
+    .dot.qq-on { background: var(--qq-blue); box-shadow: 0 0 0 2px rgba(18, 183, 245, 0.2); }
+    .dot.warn { background: var(--warn-amber); }
+    .dot.err { background: var(--err-red); }
+    .dot.off { background: var(--orca-muted-foreground, #9ca3af); opacity: 0.55; }
+
+    /* Cards & Layout */
+    .card {
+      background: var(--orca-card, #ffffff);
+      border: 1px solid var(--orca-border, rgba(128, 128, 128, 0.2));
+      border-radius: var(--radius-lg);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .card-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--orca-foreground, #111827);
+    }
+
+    .muted {
+      color: var(--orca-muted-foreground, #6b7280);
+    }
+
+    .text-xs { font-size: 11.5px; }
+    .text-sm { font-size: 12.5px; }
+    .mono { font-family: var(--orca-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); }
+
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .row-between {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .col {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 6px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--orca-border, rgba(128, 128, 128, 0.24));
+      background: var(--orca-secondary, rgba(128, 128, 128, 0.1));
+      color: var(--orca-foreground, #111827);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: opacity 120ms ease, background 120ms ease, border-color 120ms ease;
+    }
+    .btn:hover:not(:disabled) {
+      filter: brightness(0.96);
+    }
+    .btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+    .btn-primary {
+      background: var(--orca-primary, #2563eb);
+      color: var(--orca-primary-foreground, #ffffff);
+      border-color: transparent;
+    }
+    .btn-ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--orca-muted-foreground, #6b7280);
+    }
+    .btn-ghost:hover:not(:disabled) {
+      background: var(--orca-muted, rgba(128, 128, 128, 0.12));
+      color: var(--orca-foreground, #111827);
+    }
+    .btn-danger {
+      background: transparent;
+      border-color: rgba(239, 68, 68, 0.4);
+      color: var(--orca-destructive, var(--err-red));
+    }
+    .btn-danger:hover:not(:disabled) {
+      background: rgba(239, 68, 68, 0.1);
+    }
+    .btn-danger-solid {
+      background: var(--orca-destructive, var(--err-red));
+      border-color: transparent;
+      color: #ffffff;
+    }
+    .btn-sm {
+      padding: 4px 8px;
+      font-size: 11.5px;
+    }
+    .btn-full {
+      width: 100%;
+    }
+
+    /* Form Controls */
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .field-label {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: var(--orca-muted-foreground, #6b7280);
+    }
+    .input, .select {
+      width: 100%;
+      padding: 6px 9px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--orca-input, var(--orca-border, rgba(128, 128, 128, 0.28)));
+      background: var(--orca-background, #ffffff);
+      color: var(--orca-foreground, #111827);
+      font-size: 12.5px;
+      outline: none;
+      transition: border-color 120ms ease;
+    }
+    .input:focus, .select:focus {
+      border-color: var(--orca-primary, #2563eb);
+    }
+    .input-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+    .input-wrap .input {
+      padding-right: 32px;
+    }
+    .input-eye {
+      position: absolute;
+      right: 4px;
+      width: 24px;
+      height: 24px;
+      border: none;
+      background: transparent;
+      color: var(--orca-muted-foreground, #6b7280);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 4px;
+    }
+    .input-eye:hover {
+      color: var(--orca-foreground, #111827);
+    }
+
+    /* Toggle Switch */
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      cursor: pointer;
+    }
+    .switch {
+      position: relative;
+      width: 34px;
+      height: 19px;
+      flex-shrink: 0;
+    }
+    .switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+      position: absolute;
+    }
+    .switch-track {
+      position: absolute;
+      inset: 0;
+      border-radius: 999px;
+      background: var(--orca-border, rgba(128, 128, 128, 0.35));
+      transition: background 150ms ease;
+    }
+    .switch-track::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 15px;
+      height: 15px;
+      border-radius: 999px;
+      background: #ffffff;
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+      transition: transform 150ms ease;
+    }
+    .switch input:checked + .switch-track {
+      background: var(--orca-primary, #2563eb);
+    }
+    .switch input:checked + .switch-track::after {
+      transform: translateX(15px);
+    }
+
+    /* WeChat QR Hero Card */
+    .qr-hero {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      padding: 4px 0;
+    }
+
+    .qr-frame {
+      position: relative;
+      width: 212px;
+      height: 212px;
+      padding: 10px;
+      border-radius: 14px;
+      background: #ffffff;
+      border: 1px solid rgba(0, 0, 0, 0.08);
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    .qr-frame svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .qr-corner-badge {
+      position: absolute;
+      bottom: 8px;
+      right: 8px;
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
+      background: var(--wx-green);
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+      pointer-events: none;
+    }
+
+    .qr-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 14px;
+      text-align: center;
+      backdrop-filter: blur(3px);
+    }
+
+    .qr-overlay.scaned {
+      background: rgba(7, 193, 96, 0.92);
+      color: #ffffff;
+    }
+
+    .qr-overlay.expired {
+      background: rgba(17, 24, 39, 0.78);
+      color: #ffffff;
+    }
+
+    .qr-progress-wrap {
+      width: 212px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .progress-bar {
+      width: 100%;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--orca-muted, rgba(128, 128, 128, 0.16));
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--wx-green);
+      transition: width 500ms linear;
+    }
+
+    .guide-list {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding-top: 6px;
+      border-top: 1px solid var(--orca-border, rgba(128, 128, 128, 0.16));
+      font-size: 11.5px;
+      color: var(--orca-muted-foreground, #6b7280);
+    }
+
+    .guide-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 6px;
+    }
+
+    /* Stepper (QQ 3-step Wizard) */
+    .stepper {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      padding: 8px 10px;
+      border-radius: var(--radius-md);
+      background: var(--orca-muted, rgba(128, 128, 128, 0.08));
+      border: 1px solid var(--orca-border, rgba(128, 128, 128, 0.14));
+      font-size: 11px;
+    }
+
+    .step {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      color: var(--orca-muted-foreground, #6b7280);
+      white-space: nowrap;
+    }
+    .step.active {
+      color: var(--orca-foreground, #111827);
+      font-weight: 600;
+    }
+    .step.done {
+      color: var(--wx-green);
+    }
+    .step-num {
+      width: 16px;
+      height: 16px;
+      border-radius: 999px;
+      border: 1px solid currentColor;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      font-weight: 600;
+      flex-shrink: 0;
+    }
+    .step.active .step-num {
+      background: var(--orca-primary, #2563eb);
+      color: var(--orca-primary-foreground, #ffffff);
+      border-color: transparent;
+    }
+    .step.done .step-num {
+      background: var(--wx-green);
+      color: #ffffff;
+      border-color: transparent;
+    }
+    .step-sep {
+      color: var(--orca-border, #9ca3af);
+      font-size: 10px;
+    }
+
+    /* Pairing Code Hero */
+    .bind-code-box {
+      padding: 14px 10px;
+      border-radius: var(--radius-md);
+      background: var(--orca-muted, rgba(128, 128, 128, 0.1));
+      border: 1px dashed var(--orca-primary, #2563eb);
+      text-align: center;
+      font-family: var(--orca-font-mono, ui-monospace, monospace);
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      user-select: all;
+    }
+
+    /* Callouts & Banners */
+    .callout {
+      padding: 8px 10px;
+      border-radius: var(--radius-md);
+      font-size: 12px;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      border: 1px solid var(--orca-border, rgba(128, 128, 128, 0.2));
+      background: var(--orca-muted, rgba(128, 128, 128, 0.08));
+    }
+    .callout.danger {
+      border-color: rgba(239, 68, 68, 0.35);
+      background: rgba(239, 68, 68, 0.08);
+      color: var(--orca-destructive, var(--err-red));
+    }
+
+    /* Collapsible Details */
+    details.collapsible {
+      background: var(--orca-card, #ffffff);
+      border: 1px solid var(--orca-border, rgba(128, 128, 128, 0.2));
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+    }
+    details.collapsible summary {
+      padding: 10px 12px;
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--orca-muted-foreground, #6b7280);
+      cursor: pointer;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      user-select: none;
+    }
+    details.collapsible summary::-webkit-details-marker { display: none; }
+    details.collapsible summary::after {
+      content: "▸";
+      font-size: 11px;
+      transition: transform 150ms ease;
+    }
+    details.collapsible[open] summary::after {
+      transform: rotate(90deg);
+    }
+    details.collapsible[open] summary {
+      border-bottom: 1px solid var(--orca-border, rgba(128, 128, 128, 0.14));
+      color: var(--orca-foreground, #111827);
+    }
+    .collapsible-body {
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    /* Group & Member Items */
+    .sub-card {
+      padding: 10px;
+      border-radius: var(--radius-md);
+      background: var(--orca-background, #ffffff);
+      border: 1px solid var(--orca-border, rgba(128, 128, 128, 0.18));
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    /* Drawers (Settings & Logs) */
+    .drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.35);
+      z-index: 40;
+      display: flex;
+      justify-content: flex-end;
+    }
+    .drawer {
+      width: 100%;
+      max-width: 100%;
+      height: 100%;
+      background: var(--orca-background, #ffffff);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .drawer-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--orca-border, rgba(128, 128, 128, 0.2));
+      flex-shrink: 0;
+    }
+    .drawer-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .filter-pills {
+      display: flex;
+      gap: 4px;
+    }
+    .filter-pill {
+      padding: 3px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--orca-border, rgba(128, 128, 128, 0.2));
+      background: transparent;
+      color: var(--orca-muted-foreground, #6b7280);
+      font-size: 11.5px;
+      cursor: pointer;
+    }
+    .filter-pill.active {
+      background: var(--orca-primary, #2563eb);
+      color: var(--orca-primary-foreground, #ffffff);
+      border-color: transparent;
+    }
+
+    .log-item {
+      padding: 7px 8px;
+      border-radius: var(--radius-sm);
+      background: var(--orca-card, #ffffff);
+      border: 1px solid var(--orca-border, rgba(128, 128, 128, 0.16));
+      font-size: 11.5px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      word-break: break-word;
+    }
+    .log-tag {
+      font-size: 10px;
+      font-weight: 600;
+      text-transform: uppercase;
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    .log-tag.info { background: var(--orca-muted, rgba(128,128,128,0.14)); color: var(--orca-muted-foreground, #6b7280); }
+    .log-tag.warn { background: rgba(245, 158, 11, 0.15); color: #d97706; }
+    .log-tag.error { background: rgba(239, 68, 68, 0.15); color: var(--err-red); }
+
+    /* Toast */
+    .toast-host {
+      position: fixed;
+      left: 12px;
+      right: 12px;
+      bottom: 12px;
+      z-index: 60;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      pointer-events: none;
+    }
+    .toast {
+      padding: 8px 12px;
+      border-radius: var(--radius-md);
+      background: var(--orca-foreground, #111827);
+      color: var(--orca-background, #ffffff);
+      font-size: 12px;
+      font-weight: 500;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+      text-align: center;
+      animation: fadeUp 160ms ease;
+    }
+    .toast.error {
+      background: var(--err-red);
+      color: #ffffff;
+    }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .spinner {
+      width: 16px;
+      height: 16px;
+      border: 2px solid var(--orca-border, rgba(128, 128, 128, 0.3));
+      border-top-color: var(--orca-primary, #2563eb);
+      border-radius: 50%;
+      animation: spin 700ms linear infinite;
+      display: inline-block;
+    }
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="root" class="app">
+    <div class="row" style="justify-content:center;padding:32px 0;">
+      <span class="spinner"></span>
+      <span class="muted text-sm">正在加载 微信 &amp; QQ Bridge…</span>
+    </div>
+  </div>
+  <div id="toast-host" class="toast-host"></div>
+
+  <script>
+    (function () {
+      const api = window.orca;
+      const STORAGE_CHANNEL_KEY = 'wx-qq-bridge.ui.channel';
+      const STORAGE_TIP_KEY = 'wx-qq-bridge.ui.hideWxTip';
+
+      function safeStorageGet(key, fallback) {
+        try { return localStorage.getItem(key) || fallback; } catch { return fallback; }
+      }
+      function safeStorageSet(key, val) {
+        try { localStorage.setItem(key, val); } catch {}
+      }
+
+      const state = {
+        snap: null,
+        bots: [],
+        chatsByBot: {},
+        channel: safeStorageGet(STORAGE_CHANNEL_KEY, 'wechat'),
+        drawer: null, // null | 'settings' | 'logs'
+        logFilter: 'all', // 'all' | 'error' | 'warn'
+        busy: false,
+        savingCreds: false,
+        showSecret: false,
+        forceQQStep1: false,
+        confirmLogoutWx: false,
+        confirmUnbindQQ: false,
+        hideWxTip: safeStorageGet(STORAGE_TIP_KEY, '0') === '1',
+        qrLoading: false,
+        qrError: null,
+        pairLoading: false,
+        lastError: null,
+        editingGroupId: null,
+        drafts: {
+          appId: '',
+          appSecret: '',
+          memberOpenid: '',
+          memberName: '',
+          groupOpenid: '',
+          groupName: '',
+          renameGroupName: '',
+          defaultBot: ''
+        }
+      };
+
+      const rootEl = document.getElementById('root');
+      const toastHost = document.getElementById('toast-host');
+
+      function showToast(msg, isError = false) {
+        const el = document.createElement('div');
+        el.className = 'toast' + (isError ? ' error' : '');
+        el.textContent = msg;
+        toastHost.appendChild(el);
+        setTimeout(() => {
+          el.remove();
+        }, 2800);
+      }
+
+      function escapeHtml(str) {
+        return String(str ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function maskId(id) {
+        if (!id) return '';
+        const t = String(id).trim();
+        if (t.length <= 10) return t;
+        return t.slice(0, 6) + '…' + t.slice(-4);
+      }
+
+      function formatTime(ts) {
+        if (!ts) return '';
+        const d = new Date(ts);
+        return (
+          String(d.getHours()).padStart(2, '0') +
+          ':' +
+          String(d.getMinutes()).padStart(2, '0') +
+          ':' +
+          String(d.getSeconds()).padStart(2, '0')
+        );
+      }
+
+      function formatCountdown(expiresAt, totalMs) {
+        if (!expiresAt) return { label: '0:00', percent: 0, expired: true };
+        const diff = Math.max(0, expiresAt - Date.now());
+        const sec = Math.ceil(diff / 1000);
+        const m = Math.floor(sec / 60);
+        const s = sec % 60;
+        const percent = totalMs > 0 ? Math.max(0, Math.min(100, Math.round((diff / totalMs) * 100))) : 0;
+        return { label: m + ':' + String(s).padStart(2, '0'), percent, expired: diff <= 0 };
+      }
+
+      function formatQQError(raw) {
+        if (!raw) return '连接失败，请检查配置后重试。';
+        const l = String(raw).toLowerCase();
+        if (l.includes('ip') || l.includes('whitelist') || l.includes('11253') || l.includes('403')) {
+          return 'IP 白名单校验未通过：请在 QQ 开放平台「开发管理 → IP 白名单」添加本机公网 IP。';
+        }
+        if (l.includes('secret') || l.includes('4004') || l.includes('401') || l.includes('auth')) {
+          return 'AppID 或 AppSecret 校验失败：请核对 QQ 开放平台开发管理中的凭据。';
+        }
+        if (l.includes('timeout') || l.includes('enotfound') || l.includes('network')) {
+          return '网络连接超时：请检查本机网络后重试。';
+        }
+        return String(raw);
+      }
+
+      function wxStatusInfo(st) {
+        switch (st) {
+          case 'connected': return { label: '已连接', dot: 'wx-on' };
+          case 'qr_pending': return { label: '待扫码', dot: 'warn' };
+          case 'connecting': return { label: '连接中', dot: 'warn' };
+          case 'reconnecting': return { label: '重连中', dot: 'warn' };
+          case 'reauth_required': return { label: '需重扫', dot: 'err' };
+          case 'error': return { label: '异常', dot: 'err' };
+          case 'disconnected': return { label: '已断开', dot: 'off' };
+          default: return { label: '未登录', dot: 'off' };
+        }
+      }
+
+      function qqStatusInfo(st) {
+        switch (st) {
+          case 'connected': return { label: '已连接', dot: 'qq-on' };
+          case 'connecting': return { label: '连接中', dot: 'warn' };
+          case 'reconnecting': return { label: '重连中', dot: 'warn' };
+          case 'error': return { label: '异常', dot: 'err' };
+          case 'disconnected': return { label: '已断开', dot: 'off' };
+          default: return { label: '未配置', dot: 'off' };
+        }
+      }
+
+      function getQQOwnerBinding(snap) {
+        return (snap?.bindings || []).find((b) => b.kind === 'c2c' && b.role === 'owner');
+      }
+
+      function getWeChatBinding(snap) {
+        const uid = snap?.wechat?.account?.ilinkUserId;
+        const bindings = snap?.bindings || [];
+        if (uid) {
+          const exact = bindings.find((b) => b.scope === 'wechat:' + uid);
+          if (exact) return exact;
+        }
+        return bindings.find((b) => b.kind === 'wechat');
+      }
+
+      function getQQStep(snap) {
+        if (state.forceQQStep1) return 1;
+        if (getQQOwnerBinding(snap)) return 3;
+        if (snap.settings.appId && snap.hasSecret && snap.status === 'connected') return 2;
+        return 1;
+      }
+
+      function toStrictJsonInput(value) {
+        if (value === undefined) return undefined;
+        return JSON.parse(JSON.stringify(value));
+      }
+
+      async function request(method, input) {
+        if (!api || !api.plugin || !api.plugin.request) {
+          throw new Error('Orca 插件桥接未就绪');
+        }
+        const cleanInput = toStrictJsonInput(input);
+        return cleanInput === undefined
+          ? api.plugin.request(method)
+          : api.plugin.request(method, cleanInput);
+      }
+
+      async function loadBotsAndChats(botNames) {
+        try {
+          const res = await request('bridge.listBots');
+          if (res && Array.isArray(res.bots)) {
+            state.bots = res.bots;
+          }
+        } catch {
+          // ignore
+        }
+        const uniqueBots = Array.from(new Set([...(botNames || []), effectiveDefaultBot()].filter(Boolean)));
+        for (const bot of uniqueBots) {
+          await loadChatsForBot(bot);
+        }
+      }
+
+      async function loadChatsForBot(bot) {
+        if (!bot) return;
+        try {
+          const res = await request('bridge.listBotChats', { bot });
+          if (res && Array.isArray(res.chats)) {
+            state.chatsByBot[bot] = res.chats;
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      function applySnapshot(next) {
+        const prevOwner = state.snap ? getQQOwnerBinding(state.snap) : null;
+        const prevWxAcc = state.snap?.wechat?.account;
+        state.snap = next;
+
+        if (!state.drafts.appId && next.settings.appId) {
+          state.drafts.appId = next.settings.appId;
+        }
+        if (!state.drafts.defaultBot && next.settings.defaultBot) {
+          state.drafts.defaultBot = next.settings.defaultBot;
+        }
+
+        const nowOwner = getQQOwnerBinding(next);
+        if (!prevOwner && nowOwner) {
+          state.forceQQStep1 = false;
+          showToast('QQ Owner 绑定成功！');
+        }
+        if (!prevWxAcc && next.wechat?.account) {
+          showToast('微信扫码登录成功！');
+        }
+
+        maybeAutoTrigger();
+        render();
+      }
+
+      function withTimeout(promise, ms, label) {
+        return new Promise((resolve, reject) => {
+          const timer = setTimeout(() => {
+            reject(new Error((label || '请求') + '超时，请检查网络连接后重试'));
+          }, ms);
+          promise.then(
+            (val) => {
+              clearTimeout(timer);
+              resolve(val);
+            },
+            (err) => {
+              clearTimeout(timer);
+              reject(err);
+            }
+          );
+        });
+      }
+
+      async function triggerWeChatQrLogin(isManual = false) {
+        if (state.qrLoading) return;
+        state.qrLoading = true;
+        state.qrError = null;
+        render();
+
+        try {
+          const next = await withTimeout(request('wechat.startQrLogin'), 12000, '获取微信二维码');
+          state.qrLoading = false;
+          if (next && next.wechat && next.wechat.qr && next.wechat.qr.status === 'error') {
+            state.qrError = next.wechat.qr.message || '获取二维码失败，请重试';
+          } else if (!next || !next.wechat || !next.wechat.qr || !next.wechat.qr.qrSvg) {
+            state.qrError = '未获取到有效二维码，请点击下方按钮重试';
+          } else {
+            state.qrError = null;
+          }
+          if (next) applySnapshot(next);
+          if (isManual && !state.qrError) {
+            showToast('已刷新微信登录二维码');
+          }
+        } catch (err) {
+          state.qrLoading = false;
+          state.qrError = (err && err.message) ? err.message : '获取微信二维码失败，请重试';
+          render();
+          if (isManual) {
+            showToast(state.qrError, true);
+          }
+        }
+      }
+
+      function maybeAutoTrigger() {
+        const snap = state.snap;
+        if (!snap) return;
+
+        // Auto-fetch WeChat QR code when opening WeChat tab in unbound / reauth state (with re-entrancy lock)
+        const wxBound = Boolean(snap.wechat.account && snap.wechat.hasToken && snap.wechat.status !== 'reauth_required');
+        if (
+          state.channel === 'wechat' &&
+          !wxBound &&
+          !state.qrLoading &&
+          !state.qrError &&
+          snap.wechat.qr.status === 'idle' &&
+          !snap.wechat.qr.qrSvg
+        ) {
+          void triggerWeChatQrLogin(false);
+        }
+
+        // Auto-generate QQ 6-digit pairing code upon entering Step 2
+        if (
+          state.channel === 'qq' &&
+          getQQStep(snap) === 2 &&
+          !state.pairLoading &&
+          (!snap.pairingCode || snap.pairingCode.used || snap.pairingCode.expiresAt <= Date.now())
+        ) {
+          state.pairLoading = true;
+          void request('bridge.generatePairingCode')
+            .then((res) => {
+              state.pairLoading = false;
+              if (res && res.snapshot) applySnapshot(res.snapshot);
+            })
+            .catch(() => {
+              state.pairLoading = false;
+            });
+        }
+      }
+
+      // 实际生效的默认 Bot：优先使用设置值；留空时自动选择第一个未暂停的 Bot（与 worker 逻辑一致）
+      function effectiveDefaultBot() {
+        const configured = (state.snap?.settings?.defaultBot || '').trim();
+        if (configured) return configured;
+        const firstActive = state.bots.find((b) => b && b.name && !b.paused);
+        const first = firstActive || state.bots.find((b) => b && b.name);
+        return first ? first.name : '';
+      }
+
+      function botOptionsHtml(selectedBot, opts = {}) {
+        const names = state.bots.map((b) => b.name).filter(Boolean);
+        if (selectedBot && !names.includes(selectedBot)) {
+          names.unshift(selectedBot);
+        }
+        const items = [];
+        if (opts.allowAuto) {
+          const autoBot = effectiveDefaultBot();
+          const autoLabel = autoBot && !selectedBot ? '自动（当前：' + autoBot + '）' : '自动（第一个可用 Bot）';
+          items.push(`<option value="" ${!selectedBot ? 'selected' : ''}>${escapeHtml(autoLabel)}</option>`);
+        } else if (names.length === 0) {
+          items.push('<option value="" selected disabled>未找到可用 Bot，请先在 Orca 中创建</option>');
+        }
+        for (const n of names) {
+          const info = state.bots.find((b) => b.name === n);
+          const suffix = info && info.paused ? '（已暂停）' : '';
+          items.push(`<option value="${escapeHtml(n)}" ${n === selectedBot ? 'selected' : ''}>${escapeHtml(n + suffix)}</option>`);
+        }
+        return items.join('');
+      }
+
+      function chatOptionsHtml(bot, selectedSessionId) {
+        const chats = state.chatsByBot[bot] || [];
+        const items = [`<option value="" ${!selectedSessionId ? 'selected' : ''}>默认（Home 对话）</option>`];
+        for (const c of chats) {
+          const label = (c.title || c.sessionId.slice(0, 10)) + (c.home ? ' (Home)' : '');
+          items.push(
+            `<option value="${escapeHtml(c.sessionId)}" ${c.sessionId === selectedSessionId ? 'selected' : ''}>${escapeHtml(label)}</option>`
+          );
+        }
+        return items.join('');
+      }
+
+      function renderWeChat(snap) {
+        const wx = snap.wechat;
+        const isBound = Boolean(wx.account && wx.hasToken && wx.status !== 'reauth_required');
+        const info = wxStatusInfo(wx.status);
+
+        if (!isBound) {
+          const qr = wx.qr || { status: 'idle' };
+          const cd = formatCountdown(qr.expiresAt, 5 * 60 * 1000);
+          const isExpired = qr.status === 'expired' || (qr.status === 'wait' && qr.expiresAt && cd.expired);
+          const isScaned = qr.status === 'scaned';
+
+          let qrInner = '';
+          const errText = state.qrError || (qr.status === 'error' ? (qr.message || '请检查网络后重试') : null);
+          if (errText) {
+            qrInner = `
+              <div class="col" style="align-items:center;padding:12px;text-align:center;gap:8px;">
+                <span class="text-sm" style="color:var(--err-red);font-weight:600;">获取二维码失败</span>
+                <span class="text-xs" style="color:#4b5563;">${escapeHtml(errText)}</span>
+                <button class="btn btn-primary btn-sm" data-action="wx-refresh-qr">重新生成二维码</button>
+              </div>
+            `;
+          } else if (qr.qrSvg) {
+            qrInner = `
+              ${qr.qrSvg}
+              <div class="qr-corner-badge" title="微信 iLink">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M8.5 4C4.36 4 1 6.84 1 10.35c0 2.02 1.12 3.82 2.86 4.98l-.72 2.18 2.52-1.26c.9.25 1.85.39 2.84.39.29 0 .58-.01.86-.04A5.53 5.53 0 0 1 9 14.7c0-3.2 2.91-5.8 6.5-5.8.27 0 .54.02.8.05C15.65 6.08 12.41 4 8.5 4zm7 6.3c-3.04 0-5.5 2.07-5.5 4.62 0 2.55 2.46 4.62 5.5 4.62.78 0 1.52-.14 2.2-.38l1.94.97-.55-1.67c1.33-.89 2.21-2.28 2.21-3.84 0-2.55-2.46-4.62-5.5-4.62z"/></svg>
+              </div>
+            `;
+          } else if (state.qrLoading || qr.status === 'loading') {
+            qrInner = `
+              <div class="col" style="align-items:center;gap:8px;">
+                <span class="spinner"></span>
+                <span class="text-xs" style="color:#4b5563;">正在生成高清二维码…</span>
+              </div>
+            `;
+          } else {
+            qrInner = `
+              <div class="col" style="align-items:center;padding:12px;text-align:center;gap:8px;">
+                <span class="text-xs" style="color:#4b5563;">点击下方按钮获取登录二维码</span>
+                <button class="btn btn-primary btn-sm" data-action="wx-refresh-qr">生成微信登录二维码</button>
+              </div>
+            `;
+          }
+
+          const overlayHtml = isScaned
+            ? `<div class="qr-overlay scaned">
+                 <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6L9 17l-5-5"/></svg>
+                 <div style="font-weight:600;font-size:13px;">已扫码</div>
+                 <div style="font-size:11.5px;opacity:0.95;">请在手机微信上点击「确认登录」</div>
+               </div>`
+            : isExpired
+            ? `<div class="qr-overlay expired">
+                 <div style="font-weight:600;font-size:13px;">二维码已过期</div>
+                 <button class="btn btn-primary btn-sm" data-action="wx-refresh-qr">点击刷新</button>
+               </div>`
+            : '';
+
+          return `
+            ${wx.status === 'reauth_required' ? `
+              <div class="callout danger">
+                <span>微信登录会话已失效，请重新扫码授权。</span>
+              </div>
+            ` : ''}
+            <div class="card">
+              <div class="card-header">
+                <span class="card-title">微信扫码连接</span>
+                <span class="text-xs muted">${isScaned ? '等待手机确认…' : '请打开手机微信扫一扫'}</span>
+              </div>
+
+              <div class="qr-hero">
+                <div class="qr-frame">
+                  ${qrInner}
+                  ${overlayHtml}
+                </div>
+
+                ${qr.qrSvg && !isExpired ? `
+                  <div class="qr-progress-wrap">
+                    <div class="progress-bar">
+                      <div class="progress-fill" id="wx-qr-progress" style="width:${cd.percent}%"></div>
+                    </div>
+                    <div class="row-between text-xs muted">
+                      <span id="wx-qr-countdown">有效期剩余 ${cd.label}</span>
+                      <button class="btn btn-ghost btn-sm" style="padding:2px 6px;" data-action="wx-refresh-qr">刷新二维码</button>
+                    </div>
+                  </div>
+                ` : ''}
+              </div>
+
+              <div class="guide-list">
+                <div class="guide-item"><span>•</span><span>需手机微信最新版（iOS ≥ 8.0.70 / Android ≥ 8.0.69）</span></div>
+                <div class="guide-item"><span>•</span><span>仅支持个人私聊与双向图片/文件传输，免公网服务器</span></div>
+                <div class="guide-item"><span>•</span><span>登录凭据仅加密存于系统钥匙串，不落盘不进日志</span></div>
+              </div>
+            </div>
+          `;
+        }
+
+        // Connected WeChat Workbench
+        const binding = getWeChatBinding(snap);
+        const currentBot = binding?.bot || effectiveDefaultBot();
+        const currentSessionId = binding?.sessionId || '';
+        const isRunning = wx.status === 'connected' || wx.status === 'connecting' || wx.status === 'reconnecting';
+
+        return `
+          <div class="card">
+            <div class="row-between">
+              <div class="row" style="min-width:0;">
+                <span class="dot ${info.dot}"></span>
+                <div class="col" style="gap:1px;min-width:0;">
+                  <span class="card-title">微信 ${info.label}</span>
+                  <span class="text-xs muted mono">${escapeHtml(maskId(wx.account.ilinkUserId))}</span>
+                </div>
+              </div>
+              <div class="row" style="gap:4px;">
+                <button class="btn btn-sm" data-action="wx-test" ${state.busy ? 'disabled' : ''}>发测试</button>
+                <button class="btn btn-sm" data-action="wx-toggle-conn" ${state.busy ? 'disabled' : ''}>${isRunning ? '断开' : '连接'}</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <span class="card-title">对话路由</span>
+              <span class="text-xs muted">消息自动发给所选 Bot</span>
+            </div>
+            <div class="field">
+              <label class="field-label">目标 Bot</label>
+              <select class="select" data-action="wx-select-bot">
+                ${botOptionsHtml(currentBot)}
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label">目标对话</label>
+              <select class="select" data-action="wx-select-chat">
+                ${chatOptionsHtml(currentBot, currentSessionId)}
+              </select>
+            </div>
+          </div>
+
+          ${!state.hideWxTip ? `
+            <div class="callout">
+              <span class="muted">直接发文件即可，插件会自动缓存并等你发文字指令；Bot 生成的文件会自动回传。</span>
+              <button class="icon-btn" style="width:20px;height:20px;flex-shrink:0;" data-action="hide-wx-tip" title="关闭提示">✕</button>
+            </div>
+          ` : ''}
+
+          <details class="collapsible">
+            <summary>高级与账号</summary>
+            <div class="collapsible-body">
+              <div class="col text-xs muted" style="gap:3px;">
+                <div>Owner ID：<span class="mono">${escapeHtml(maskId(wx.account.ilinkUserId))}</span></div>
+                <div>Bot ID：<span class="mono">${escapeHtml(maskId(wx.account.ilinkBotId))}</span></div>
+                <div>接入节点：<span class="mono">${escapeHtml(wx.account.baseUrl)}</span></div>
+              </div>
+              <div class="row" style="flex-wrap:wrap;">
+                <button class="btn btn-sm" data-action="wx-rescan" ${state.busy ? 'disabled' : ''}>重新扫码换绑</button>
+                <button class="btn btn-sm" data-action="wx-clear-inbox" ${state.busy ? 'disabled' : ''}>清空收件缓存</button>
+              </div>
+              ${state.confirmLogoutWx ? `
+                <div class="callout danger" style="align-items:center;">
+                  <span>确定退出微信并清除钥匙串 Token？</span>
+                  <div class="row" style="gap:4px;flex-shrink:0;">
+                    <button class="btn btn-sm btn-danger-solid" data-action="wx-logout-confirm">确认退出</button>
+                    <button class="btn btn-sm" data-action="wx-logout-cancel">取消</button>
+                  </div>
+                </div>
+              ` : `
+                <button class="btn btn-sm btn-danger btn-full" data-action="wx-logout-ask">退出微信登录</button>
+              `}
+            </div>
+          </details>
+        `;
+      }
+
+      function renderQQ(snap) {
+        const step = getQQStep(snap);
+        const info = qqStatusInfo(snap.status);
+
+        // Linear 3-Step Onboarding Wizard (Steps 1 & 2)
+        if (step === 1 || step === 2) {
+          const stepperHtml = `
+            <div class="stepper">
+              <div class="step ${step === 1 ? 'active' : 'done'}">
+                <span class="step-num">${step > 1 ? '✓' : '1'}</span><span>连接机器人</span>
+              </div>
+              <span class="step-sep">→</span>
+              <div class="step ${step === 2 ? 'active' : ''}">
+                <span class="step-num">2</span><span>绑定本人 QQ</span>
+              </div>
+              <span class="step-sep">→</span>
+              <div class="step">
+                <span class="step-num">3</span><span>完成</span>
+              </div>
+            </div>
+          `;
+
+          if (step === 1) {
+            const errMsg = snap.status === 'error' ? formatQQError(snap.statusDetail) : state.lastError;
+            return `
+              ${stepperHtml}
+              <div class="card">
+                <div class="row-between">
+                  <span class="card-title">Step 1 · 连接 QQ 机器人</span>
+                  <button class="btn btn-sm" data-action="open-qq-portal">开放平台 ↗</button>
+                </div>
+                <p class="text-xs muted">在 QQ 开放平台「开发管理」复制 AppID 与 AppSecret，并添加本机公网 IP 白名单。</p>
+
+                <div class="field">
+                  <label class="field-label">AppID</label>
+                  <input class="input mono" id="qq-appid" placeholder="例如 102000000" value="${escapeHtml(state.drafts.appId)}" />
+                </div>
+
+                <div class="field">
+                  <label class="field-label">AppSecret</label>
+                  <div class="input-wrap">
+                    <input class="input mono" id="qq-secret" type="${state.showSecret ? 'text' : 'password'}" placeholder="${snap.hasSecret ? '已加密存至系统钥匙串，留空保持不变' : '请输入 AppSecret'}" value="${escapeHtml(state.drafts.appSecret)}" />
+                    <button class="input-eye" data-action="toggle-secret-vis" title="显示/隐藏">${state.showSecret ? '🙈' : '👁'}</button>
+                  </div>
+                </div>
+
+                ${errMsg ? `<div class="callout danger"><span>${escapeHtml(errMsg)}</span></div>` : ''}
+
+                <button class="btn btn-primary btn-full" data-action="qq-save-connect" ${state.savingCreds ? 'disabled' : ''}>
+                  ${state.savingCreds ? '<span class="spinner" style="width:13px;height:13px;border-top-color:#fff;"></span> 正在连接…' : '保存并连接'}
+                </button>
+              </div>
+
+              <details class="collapsible">
+                <summary>高级配置</summary>
+                <div class="collapsible-body">
+                  <label class="switch-row">
+                    <span class="text-sm">使用 QQ 沙箱网关（sandbox）</span>
+                    <span class="switch">
+                      <input type="checkbox" data-action="qq-toggle-sandbox" ${snap.settings.sandbox ? 'checked' : ''} />
+                      <span class="switch-track"></span>
+                    </span>
+                  </label>
+                  ${snap.hasSecret ? `
+                    <button class="btn btn-sm btn-danger" data-action="qq-clear-secret">清除钥匙串中的 AppSecret</button>
+                  ` : ''}
+                </div>
+              </details>
+            `;
+          }
+
+          // Step 2: Bind Owner QQ
+          const pc = snap.pairingCode;
+          const validCode = pc && !pc.used ? pc : null;
+          const cd = formatCountdown(validCode?.expiresAt, 10 * 60 * 1000);
+          const bindCmd = validCode ? '/bind ' + validCode.code : '生成中…';
+
+          return `
+            ${stepperHtml}
+            <div class="card">
+              <div class="row-between">
+                <span class="card-title">Step 2 · 绑定你的 QQ</span>
+                <span class="row text-xs muted"><span class="dot qq-on"></span>网关已连接</span>
+              </div>
+
+              <div class="bind-code-box">${escapeHtml(bindCmd)}</div>
+
+              <button class="btn btn-primary btn-full" data-action="qq-copy-bind" ${!validCode ? 'disabled' : ''}>
+                一键复制指令
+              </button>
+
+              <div class="row-between text-xs muted">
+                <span id="qq-pair-countdown">${validCode ? (cd.expired ? '配对码已过期' : '有效期剩余 ' + cd.label) : '正在生成配对码…'}</span>
+                <button class="btn btn-ghost btn-sm" style="padding:2px 6px;" data-action="qq-refresh-pair">刷新配对码</button>
+              </div>
+
+              <p class="text-xs muted">打开手机 QQ，私聊你的机器人粘贴发送上面这句，绑定成功后此页自动进入工作台。</p>
+
+              <div style="border-top:1px solid var(--orca-border,rgba(128,128,128,0.16));padding-top:8px;">
+                <button class="btn btn-ghost btn-sm" data-action="qq-back-step1">← 返回修改凭据</button>
+              </div>
+            </div>
+          `;
+        }
+
+        // Step 3: Connected QQ Workbench
+        const owner = getQQOwnerBinding(snap);
+        const currentBot = owner?.bot || effectiveDefaultBot();
+        const currentSessionId = owner?.sessionId || '';
+        const isRunning = snap.status === 'connected' || snap.status === 'connecting' || snap.status === 'reconnecting';
+        const groups = snap.groups || [];
+        const members = snap.members || [];
+
+        const groupsHtml = groups.length === 0
+          ? `<div class="text-xs muted" style="padding:6px 0;">把机器人拉进群并 <span class="mono">@</span> 它发一句，群会自动出现在这里。</div>`
+          : groups.map((g) => {
+              const isEditing = state.editingGroupId === g.groupOpenid;
+              const groupBot = g.bot || effectiveDefaultBot();
+              return `
+                <div class="sub-card">
+                  <div class="row-between">
+                    <div class="col" style="gap:1px;min-width:0;flex:1;">
+                      ${isEditing ? `
+                        <div class="row" style="gap:4px;">
+                          <input class="input" style="padding:3px 6px;font-size:12px;" id="rename-group-input" value="${escapeHtml(state.drafts.renameGroupName)}" placeholder="输入群备注名" />
+                          <button class="btn btn-primary btn-sm" data-action="group-rename-save" data-id="${escapeHtml(g.groupOpenid)}">存</button>
+                          <button class="btn btn-ghost btn-sm" data-action="group-rename-cancel">✕</button>
+                        </div>
+                      ` : `
+                        <div class="row" style="gap:4px;">
+                          <span style="font-weight:600;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(g.name || '未命名群')}</span>
+                          <button class="icon-btn" style="width:20px;height:20px;" data-action="group-rename-start" data-id="${escapeHtml(g.groupOpenid)}" data-name="${escapeHtml(g.name || '')}" title="编辑群备注名">✎</button>
+                        </div>
+                      `}
+                      <span class="text-xs muted mono">${escapeHtml(maskId(g.groupOpenid))}</span>
+                    </div>
+                    <label class="switch" title="${g.enabled ? '已启用' : '已停用'}">
+                      <input type="checkbox" data-action="group-toggle" data-id="${escapeHtml(g.groupOpenid)}" ${g.enabled ? 'checked' : ''} />
+                      <span class="switch-track"></span>
+                    </label>
+                  </div>
+
+                  <div class="row" style="gap:6px;">
+                    <select class="select" style="flex:1;padding:4px 6px;font-size:11.5px;" data-action="group-select-bot" data-id="${escapeHtml(g.groupOpenid)}">
+                      ${botOptionsHtml(groupBot)}
+                    </select>
+                    <select class="select" style="flex:1;padding:4px 6px;font-size:11.5px;" data-action="group-select-chat" data-id="${escapeHtml(g.groupOpenid)}" data-bot="${escapeHtml(groupBot)}">
+                      ${chatOptionsHtml(groupBot, g.sessionId || '')}
+                    </select>
+                  </div>
+
+                  <div class="row-between">
+                    <span class="text-xs muted">${g.enabled ? '已响应 @消息' : '已暂停响应'}</span>
+                    <button class="btn btn-ghost btn-sm" data-action="group-clear-archive" data-id="${escapeHtml(g.groupOpenid)}">清空历史</button>
+                  </div>
+                </div>
+              `;
+            }).join('');
+
+        const membersHtml = members.length === 0
+          ? `<div class="text-xs muted">暂无已授权同事。</div>`
+          : members.map((m) => `
+              <div class="row-between sub-card" style="flex-direction:row;padding:7px 9px;">
+                <div class="col" style="gap:1px;min-width:0;">
+                  <span class="text-sm" style="font-weight:500;">${escapeHtml(m.nickname || '未命名成员')}</span>
+                  <span class="text-xs muted mono">${escapeHtml(maskId(m.openid))}</span>
+                </div>
+                <button class="btn btn-ghost btn-sm" data-action="member-remove" data-id="${escapeHtml(m.openid)}">移除</button>
+              </div>
+            `).join('');
+
+        return `
+          <div class="card">
+            <div class="row-between">
+              <div class="row" style="min-width:0;">
+                <span class="dot ${info.dot}"></span>
+                <div class="col" style="gap:1px;min-width:0;">
+                  <span class="card-title">QQ ${info.label}</span>
+                  <span class="text-xs muted mono">AppID ${escapeHtml(snap.settings.appId || '未填')}</span>
+                </div>
+              </div>
+              <button class="btn btn-sm" data-action="qq-toggle-conn" ${state.busy ? 'disabled' : ''}>${isRunning ? '断开' : '重连'}</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <span class="card-title">私聊路由</span>
+              <span class="text-xs muted">Owner 私聊目标</span>
+            </div>
+            <div class="field">
+              <label class="field-label">目标 Bot</label>
+              <select class="select" data-action="qq-select-bot">
+                ${botOptionsHtml(currentBot)}
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label">目标对话</label>
+              <select class="select" data-action="qq-select-chat">
+                ${chatOptionsHtml(currentBot, currentSessionId)}
+              </select>
+            </div>
+          </div>
+
+          <div class="card">
+            <label class="switch-row">
+              <span class="card-title">启用群聊 @ 响应</span>
+              <span class="switch">
+                <input type="checkbox" data-action="qq-toggle-group-global" ${snap.settings.groupEnabled ? 'checked' : ''} />
+                <span class="switch-track"></span>
+              </span>
+            </label>
+            ${groupsHtml}
+          </div>
+
+          <details class="collapsible">
+            <summary>成员白名单与高级设置</summary>
+            <div class="collapsible-body">
+              <div class="col">
+                <span class="field-label">授权成员（非 owner，不可触发敏感操作）</span>
+                ${membersHtml}
+                <div class="row" style="gap:4px;">
+                  <input class="input" id="member-openid" placeholder="成员 OpenID" value="${escapeHtml(state.drafts.memberOpenid)}" />
+                  <input class="input" id="member-name" placeholder="昵称" style="max-width:86px;" value="${escapeHtml(state.drafts.memberName)}" />
+                  <button class="btn btn-sm" data-action="member-add">添加</button>
+                </div>
+              </div>
+
+              <div class="col" style="border-top:1px solid var(--orca-border,rgba(128,128,128,0.14));padding-top:8px;">
+                <span class="field-label">手动添加群 OpenID</span>
+                <div class="row" style="gap:4px;">
+                  <input class="input" id="manual-group-id" placeholder="group_openid" value="${escapeHtml(state.drafts.groupOpenid)}" />
+                  <input class="input" id="manual-group-name" placeholder="备注名" style="max-width:86px;" value="${escapeHtml(state.drafts.groupName)}" />
+                  <button class="btn btn-sm" data-action="group-add-manual">添加</button>
+                </div>
+              </div>
+
+              <label class="switch-row" style="border-top:1px solid var(--orca-border,rgba(128,128,128,0.14));padding-top:8px;">
+                <span class="text-sm">使用 QQ 沙箱网关（sandbox）</span>
+                <span class="switch">
+                  <input type="checkbox" data-action="qq-toggle-sandbox" ${snap.settings.sandbox ? 'checked' : ''} />
+                  <span class="switch-track"></span>
+                </span>
+              </label>
+
+              <div class="row" style="flex-wrap:wrap;">
+                <button class="btn btn-sm" data-action="qq-edit-creds">修改凭据</button>
+                ${state.confirmUnbindQQ ? `
+                  <button class="btn btn-sm btn-danger-solid" data-action="qq-unbind-confirm">确认解绑 Owner</button>
+                  <button class="btn btn-sm" data-action="qq-unbind-cancel">取消</button>
+                ` : `
+                  <button class="btn btn-sm btn-danger" data-action="qq-unbind-ask">解除 Owner 绑定</button>
+                `}
+              </div>
+            </div>
+          </details>
+        `;
+      }
+
+      function renderDrawer(snap) {
+        if (!state.drawer) return '';
+
+        if (state.drawer === 'settings') {
+          return `
+            <div class="drawer-backdrop" data-action="close-drawer-backdrop">
+              <div class="drawer">
+                <div class="drawer-header">
+                  <span class="card-title">全局设置</span>
+                  <button class="icon-btn" data-action="close-drawer" title="关闭">✕</button>
+                </div>
+                <div class="drawer-body">
+                  <div class="card">
+                    <div class="field">
+                      <label class="field-label">默认 Bot（新会话初始路由）</label>
+                      <select class="select" data-action="setting-default-bot">
+                        ${botOptionsHtml(snap.settings.defaultBot || '', { allowAuto: true })}
+                      </select>
+                    </div>
+
+                    <div class="field">
+                      <label class="field-label">出站脱敏级别</label>
+                      <select class="select" data-action="setting-redact">
+                        <option value="strict" ${snap.settings.redactLevel === 'strict' ? 'selected' : ''}>严格（密钥 + 手机 / 邮箱 / UID）</option>
+                        <option value="basic" ${snap.settings.redactLevel === 'basic' ? 'selected' : ''}>标准（仅密钥 / Token）</option>
+                        <option value="off" ${snap.settings.redactLevel === 'off' ? 'selected' : ''}>关闭</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="card">
+                    <label class="switch-row">
+                      <span class="text-sm">启动时自动连接微信长轮询</span>
+                      <span class="switch">
+                        <input type="checkbox" data-action="setting-wx-auto" ${snap.settings.wechatAutoConnect !== false ? 'checked' : ''} />
+                        <span class="switch-track"></span>
+                      </span>
+                    </label>
+                    <label class="switch-row">
+                      <span class="text-sm">启动时自动连接 QQ 网关</span>
+                      <span class="switch">
+                        <input type="checkbox" data-action="setting-qq-auto" ${snap.settings.autoConnect ? 'checked' : ''} />
+                        <span class="switch-track"></span>
+                      </span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+
+        // Logs drawer
+        const allLogs = snap.logs || [];
+        const filtered = state.logFilter === 'all'
+          ? allLogs
+          : allLogs.filter((l) => l.level === state.logFilter);
+
+        const logsHtml = filtered.length === 0
+          ? `<div class="muted text-xs" style="text-align:center;padding:24px 0;">暂无匹配日志</div>`
+          : filtered.slice().reverse().map((l) => `
+              <div class="log-item">
+                <div class="row-between">
+                  <span class="log-tag ${escapeHtml(l.level)}">${escapeHtml(l.level)}</span>
+                  <span class="text-xs muted mono">${escapeHtml(formatTime(l.ts))}</span>
+                </div>
+                <div>${escapeHtml(l.message)}</div>
+              </div>
+            `).join('');
+
+        return `
+          <div class="drawer-backdrop" data-action="close-drawer-backdrop">
+            <div class="drawer">
+              <div class="drawer-header">
+                <span class="card-title">运行日志 (${allLogs.length})</span>
+                <button class="icon-btn" data-action="close-drawer" title="关闭">✕</button>
+              </div>
+              <div class="drawer-body">
+                <div class="row-between" style="flex-wrap:wrap;">
+                  <div class="filter-pills">
+                    <button class="filter-pill ${state.logFilter === 'all' ? 'active' : ''}" data-action="log-filter" data-filter="all">全部</button>
+                    <button class="filter-pill ${state.logFilter === 'error' ? 'active' : ''}" data-action="log-filter" data-filter="error">错误</button>
+                    <button class="filter-pill ${state.logFilter === 'warn' ? 'active' : ''}" data-action="log-filter" data-filter="warn">警告</button>
+                  </div>
+                  <div class="row" style="gap:4px;">
+                    <button class="btn btn-sm" data-action="copy-diag">复制诊断</button>
+                    <button class="btn btn-ghost btn-sm" data-action="clear-logs">清空</button>
+                  </div>
+                </div>
+                <div class="col">${logsHtml}</div>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function render() {
+        const snap = state.snap;
+        if (!snap) return;
+
+        const wxInfo = wxStatusInfo(snap.wechat.status);
+        const qqInfo = qqStatusInfo(snap.status);
+        const hasRecentError = (snap.logs || []).some((l) => l.level === 'error');
+
+        rootEl.innerHTML = `
+          <div class="topbar">
+            <div class="brand">
+              <div class="brand-icon">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+              </div>
+              <span class="brand-title">微信 &amp; QQ Bridge</span>
+            </div>
+            <div class="topbar-actions">
+              <button class="icon-btn ${state.drawer === 'settings' ? 'active' : ''}" data-action="open-settings" title="全局设置">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              </button>
+              <button class="icon-btn ${state.drawer === 'logs' ? 'active' : ''}" data-action="open-logs" title="运行日志">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                ${hasRecentError ? '<span class="badge-dot"></span>' : ''}
+              </button>
+            </div>
+          </div>
+
+          <div class="channel-pills" role="tablist">
+            <button class="channel-pill ${state.channel === 'wechat' ? 'active' : ''}" data-action="switch-channel" data-channel="wechat" role="tab">
+              <span class="dot ${wxInfo.dot}"></span>
+              <span class="pill-text">微信 · ${wxInfo.label}</span>
+            </button>
+            <button class="channel-pill ${state.channel === 'qq' ? 'active' : ''}" data-action="switch-channel" data-channel="qq" role="tab">
+              <span class="dot ${qqInfo.dot}"></span>
+              <span class="pill-text">QQ · ${qqInfo.label}</span>
+            </button>
+          </div>
+
+          ${state.channel === 'wechat' ? renderWeChat(snap) : renderQQ(snap)}
+          ${renderDrawer(snap)}
+        `;
+      }
+
+      // Preserve draft inputs as user types
+      rootEl.addEventListener('input', (ev) => {
+        const t = ev.target;
+        if (!t || !t.id) return;
+        if (t.id === 'qq-appid') state.drafts.appId = t.value;
+        else if (t.id === 'qq-secret') state.drafts.appSecret = t.value;
+        else if (t.id === 'member-openid') state.drafts.memberOpenid = t.value;
+        else if (t.id === 'member-name') state.drafts.memberName = t.value;
+        else if (t.id === 'manual-group-id') state.drafts.groupOpenid = t.value;
+        else if (t.id === 'manual-group-name') state.drafts.groupName = t.value;
+        else if (t.id === 'rename-group-input') state.drafts.renameGroupName = t.value;
+      });
+
+      rootEl.addEventListener('change', async (ev) => {
+        const el = ev.target.closest('[data-action]');
+        if (!el) return;
+        const action = el.dataset.action;
+
+        try {
+          if (action === 'wx-select-bot') {
+            const bot = el.value;
+            await loadChatsForBot(bot);
+            const next = await request('bridge.setWeChatTarget', { bot });
+            applySnapshot(next);
+            showToast('微信路由已切换至「' + bot + '」');
+          } else if (action === 'wx-select-chat') {
+            const binding = getWeChatBinding(state.snap);
+            const bot = binding?.bot || effectiveDefaultBot();
+            const payload = el.value ? { bot, sessionId: el.value } : { bot };
+            const next = await request('bridge.setWeChatTarget', payload);
+            applySnapshot(next);
+            showToast('微信目标对话已更新');
+          } else if (action === 'qq-select-bot') {
+            const bot = el.value;
+            await loadChatsForBot(bot);
+            const next = await request('bridge.setQQOwnerTarget', { bot });
+            applySnapshot(next);
+            showToast('QQ 私聊已切换至「' + bot + '」');
+          } else if (action === 'qq-select-chat') {
+            const owner = getQQOwnerBinding(state.snap);
+            const bot = owner?.bot || effectiveDefaultBot();
+            const payload = el.value ? { bot, sessionId: el.value } : { bot };
+            const next = await request('bridge.setQQOwnerTarget', payload);
+            applySnapshot(next);
+            showToast('QQ 目标对话已更新');
+          } else if (action === 'qq-toggle-group-global') {
+            const next = await request('bridge.updateSettings', { groupEnabled: Boolean(el.checked) });
+            applySnapshot(next);
+            showToast(el.checked ? '已开启群聊 @ 响应' : '已关闭群聊 @ 响应');
+          } else if (action === 'qq-toggle-sandbox') {
+            const next = await request('bridge.updateSettings', { sandbox: Boolean(el.checked) });
+            applySnapshot(next);
+            showToast(el.checked ? '已切换至 QQ 沙箱环境' : '已切换至 QQ 正式环境');
+          } else if (action === 'group-toggle') {
+            const id = el.dataset.id;
+            const g = (state.snap.groups || []).find((x) => x.groupOpenid === id);
+            const payload = { groupOpenid: id, enabled: Boolean(el.checked) };
+            if (g && g.name) payload.name = g.name;
+            if (g && g.bot) payload.bot = g.bot;
+            if (g && g.sessionId) payload.sessionId = g.sessionId;
+            const next = await request('bridge.toggleGroup', payload);
+            applySnapshot(next);
+            showToast(el.checked ? '已启用该群' : '已停用该群');
+          } else if (action === 'group-select-bot') {
+            const id = el.dataset.id;
+            const bot = el.value;
+            await loadChatsForBot(bot);
+            const g = (state.snap.groups || []).find((x) => x.groupOpenid === id);
+            const payload = { groupOpenid: id, enabled: g ? Boolean(g.enabled) : true, bot };
+            if (g && g.name) payload.name = g.name;
+            const next = await request('bridge.toggleGroup', payload);
+            applySnapshot(next);
+            showToast('群路由已切换至「' + bot + '」');
+          } else if (action === 'group-select-chat') {
+            const id = el.dataset.id;
+            const bot = el.dataset.bot;
+            const g = (state.snap.groups || []).find((x) => x.groupOpenid === id);
+            const payload = { groupOpenid: id, enabled: g ? Boolean(g.enabled) : true, bot };
+            if (g && g.name) payload.name = g.name;
+            if (el.value) payload.sessionId = el.value;
+            const next = await request('bridge.toggleGroup', payload);
+            applySnapshot(next);
+            showToast('群目标对话已更新');
+          } else if (action === 'setting-default-bot') {
+            const next = await request('bridge.updateSettings', { defaultBot: el.value });
+            applySnapshot(next);
+            if (el.value) {
+              await loadChatsForBot(el.value);
+              render();
+            }
+            showToast(el.value ? '默认 Bot 已设为「' + el.value + '」' : '默认 Bot 已设为自动选择');
+          } else if (action === 'setting-redact') {
+            const next = await request('bridge.updateSettings', { redactLevel: el.value });
+            applySnapshot(next);
+            showToast('脱敏级别已更新');
+          } else if (action === 'setting-wx-auto') {
+            const next = await request('bridge.updateSettings', { wechatAutoConnect: Boolean(el.checked) });
+            applySnapshot(next);
+            showToast('设置已保存');
+          } else if (action === 'setting-qq-auto') {
+            const next = await request('bridge.updateSettings', { autoConnect: Boolean(el.checked) });
+            applySnapshot(next);
+            showToast('设置已保存');
+          }
+        } catch (err) {
+          showToast(err && err.message ? err.message : '操作失败', true);
+          // Roll back checkbox / select UI to authoritative state.snap
+          render();
+        }
+      });
+
+      rootEl.addEventListener('click', async (ev) => {
+        const el = ev.target.closest('[data-action]');
+        if (!el) return;
+        const action = el.dataset.action;
+
+        if (action === 'close-drawer-backdrop' && ev.target !== el) return;
+
+        try {
+          if (action === 'switch-channel') {
+            state.channel = el.dataset.channel;
+            safeStorageSet(STORAGE_CHANNEL_KEY, state.channel);
+            maybeAutoTrigger();
+            render();
+          } else if (action === 'open-settings') {
+            state.drawer = state.drawer === 'settings' ? null : 'settings';
+            render();
+          } else if (action === 'open-logs') {
+            state.drawer = state.drawer === 'logs' ? null : 'logs';
+            render();
+          } else if (action === 'close-drawer' || action === 'close-drawer-backdrop') {
+            state.drawer = null;
+            render();
+          } else if (action === 'log-filter') {
+            state.logFilter = el.dataset.filter;
+            render();
+          } else if (action === 'wx-refresh-qr' || action === 'wx-rescan') {
+            await triggerWeChatQrLogin(true);
+          } else if (action === 'wx-toggle-conn') {
+            const st = state.snap.wechat.status;
+            const running = st === 'connected' || st === 'connecting' || st === 'reconnecting';
+            const next = await request(running ? 'wechat.disconnect' : 'wechat.connect');
+            applySnapshot(next);
+            showToast(running ? '已断开微信长轮询' : '正在连接微信长轮询…');
+          } else if (action === 'wx-test') {
+            const res = await request('wechat.sendTestMessage');
+            showToast(res.message || (res.ok ? '已发送测试消息' : '发送失败'), !res.ok);
+          } else if (action === 'wx-clear-inbox') {
+            const res = await request('wechat.clearInboxCache');
+            if (res.snapshot) applySnapshot(res.snapshot);
+            showToast('已清理 ' + (res.removedFiles || 0) + ' 个缓存文件');
+          } else if (action === 'wx-logout-ask') {
+            state.confirmLogoutWx = true;
+            render();
+          } else if (action === 'wx-logout-cancel') {
+            state.confirmLogoutWx = false;
+            render();
+          } else if (action === 'wx-logout-confirm') {
+            state.confirmLogoutWx = false;
+            state.qrError = null;
+            const next = await request('wechat.logout');
+            applySnapshot(next);
+            showToast('已退出微信登录');
+          } else if (action === 'hide-wx-tip') {
+            state.hideWxTip = true;
+            safeStorageSet(STORAGE_TIP_KEY, '1');
+            render();
+          } else if (action === 'open-qq-portal') {
+            if (api && api.shell && api.shell.openExternal) {
+              await api.shell.openExternal('https://q.qq.com/');
+            } else {
+              window.open('https://q.qq.com/', '_blank');
+            }
+          } else if (action === 'toggle-secret-vis') {
+            state.showSecret = !state.showSecret;
+            render();
+          } else if (action === 'qq-save-connect') {
+            const appId = state.drafts.appId.trim();
+            const appSecret = state.drafts.appSecret.trim();
+            if (!appId) {
+              showToast('请填写 AppID', true);
+              return;
+            }
+            if (!appSecret && !state.snap.hasSecret) {
+              showToast('请填写 AppSecret', true);
+              return;
+            }
+            state.savingCreds = true;
+            state.lastError = null;
+            render();
+            try {
+              const credPayload = { appId, sandbox: Boolean(state.snap.settings.sandbox) };
+              if (appSecret) credPayload.appSecret = appSecret;
+              const next = await request('bridge.saveCredentials', credPayload);
+              state.drafts.appSecret = '';
+              state.forceQQStep1 = false;
+              applySnapshot(next);
+              if (next.status !== 'connected') {
+                const connectedSnap = await request('bridge.connect');
+                applySnapshot(connectedSnap);
+              }
+              showToast('凭据已加密保存，正在连接 QQ 网关…');
+            } catch (err) {
+              state.lastError = formatQQError(err && err.message ? err.message : String(err));
+              showToast(state.lastError, true);
+            } finally {
+              state.savingCreds = false;
+              render();
+            }
+          } else if (action === 'qq-clear-secret') {
+            const next = await request('bridge.clearSecret');
+            state.drafts.appSecret = '';
+            applySnapshot(next);
+            showToast('已清除 AppSecret');
+          } else if (action === 'qq-copy-bind') {
+            const pc = state.snap.pairingCode;
+            if (!pc) return;
+            const cmd = '/bind ' + pc.code;
+            await navigator.clipboard.writeText(cmd);
+            showToast('已复制 ' + cmd);
+          } else if (action === 'qq-refresh-pair') {
+            const res = await request('bridge.generatePairingCode');
+            if (res && res.snapshot) applySnapshot(res.snapshot);
+            showToast('已刷新 6 位配对码');
+          } else if (action === 'qq-back-step1' || action === 'qq-edit-creds') {
+            state.forceQQStep1 = true;
+            render();
+          } else if (action === 'qq-toggle-conn') {
+            const st = state.snap.status;
+            const running = st === 'connected' || st === 'connecting' || st === 'reconnecting';
+            const next = await request(running ? 'bridge.disconnect' : 'bridge.connect');
+            applySnapshot(next);
+            showToast(running ? '已断开 QQ 网关' : '正在连接 QQ 网关…');
+          } else if (action === 'group-rename-start') {
+            state.editingGroupId = el.dataset.id;
+            state.drafts.renameGroupName = el.dataset.name || '';
+            render();
+          } else if (action === 'group-rename-cancel') {
+            state.editingGroupId = null;
+            render();
+          } else if (action === 'group-rename-save') {
+            const id = el.dataset.id;
+            const name = state.drafts.renameGroupName.trim();
+            state.editingGroupId = null;
+            const next = await request('bridge.renameGroup', { groupOpenid: id, name });
+            applySnapshot(next);
+            showToast('已更新群备注名');
+          } else if (action === 'group-clear-archive') {
+            const res = await request('bridge.clearGroupArchive', { groupOpenid: el.dataset.id });
+            if (res && res.snapshot) applySnapshot(res.snapshot);
+            showToast('已清空群历史（删除 ' + (res.removedFiles || 0) + ' 个文件）');
+          } else if (action === 'group-add-manual') {
+            const id = state.drafts.groupOpenid.trim();
+            if (!id) {
+              showToast('请输入群 OpenID', true);
+              return;
+            }
+            const grpPayload = { groupOpenid: id, enabled: true };
+            if (state.drafts.groupName.trim()) grpPayload.name = state.drafts.groupName.trim();
+            const next = await request('bridge.toggleGroup', grpPayload);
+            state.drafts.groupOpenid = '';
+            state.drafts.groupName = '';
+            applySnapshot(next);
+            showToast('已添加并启用群');
+          } else if (action === 'member-add') {
+            const openid = state.drafts.memberOpenid.trim();
+            if (!openid) {
+              showToast('请输入成员 OpenID', true);
+              return;
+            }
+            const memPayload = { openid };
+            if (state.drafts.memberName.trim()) memPayload.nickname = state.drafts.memberName.trim();
+            const next = await request('bridge.addMember', memPayload);
+            state.drafts.memberOpenid = '';
+            state.drafts.memberName = '';
+            applySnapshot(next);
+            showToast('已添加授权成员');
+          } else if (action === 'member-remove') {
+            const next = await request('bridge.removeMember', { openid: el.dataset.id });
+            applySnapshot(next);
+            showToast('已移除成员');
+          } else if (action === 'qq-unbind-ask') {
+            state.confirmUnbindQQ = true;
+            render();
+          } else if (action === 'qq-unbind-cancel') {
+            state.confirmUnbindQQ = false;
+            render();
+          } else if (action === 'qq-unbind-confirm') {
+            state.confirmUnbindQQ = false;
+            const owner = getQQOwnerBinding(state.snap);
+            if (owner) {
+              const next = await request('bridge.removeBinding', { scope: owner.scope });
+              applySnapshot(next);
+              showToast('已解除 QQ Owner 绑定');
+            }
+          } else if (action === 'copy-diag') {
+            const s = state.snap;
+            const diag = JSON.stringify({
+              plugin: 'wx-qq-bridge',
+              wechat: { status: s.wechat.status, hasToken: s.wechat.hasToken },
+              qq: { status: s.status, hasSecret: s.hasSecret, groupEnabled: s.settings.groupEnabled, groups: s.groups.length },
+              defaultBot: s.settings.defaultBot,
+              redactLevel: s.settings.redactLevel,
+              recentLogs: (s.logs || []).slice(-30)
+            }, null, 2);
+            await navigator.clipboard.writeText(diag);
+            showToast('已复制脱敏诊断信息');
+          } else if (action === 'clear-logs') {
+            const next = await request('bridge.clearLogs');
+            applySnapshot(next);
+            showToast('日志已清空');
+          }
+        } catch (err) {
+          showToast(err && err.message ? err.message : '操作失败', true);
+          // Roll back checkbox / select UI to authoritative state.snap
+          render();
+        }
+      });
+
+      // Countdown ticker (updates only text/progress bar without re-rendering full DOM)
+      setInterval(() => {
+        if (document.hidden || !state.snap) return;
+        const qr = state.snap.wechat?.qr;
+        if (qr && qr.expiresAt && qr.status === 'wait') {
+          const cd = formatCountdown(qr.expiresAt, 5 * 60 * 1000);
+          const lbl = document.getElementById('wx-qr-countdown');
+          const bar = document.getElementById('wx-qr-progress');
+          if (lbl) lbl.textContent = '有效期剩余 ' + cd.label;
+          if (bar) bar.style.width = cd.percent + '%';
+          if (cd.expired) render();
+        }
+        const pc = state.snap.pairingCode;
+        if (pc && !pc.used && pc.expiresAt) {
+          const cd = formatCountdown(pc.expiresAt, 10 * 60 * 1000);
+          const lbl = document.getElementById('qq-pair-countdown');
+          if (lbl) lbl.textContent = cd.expired ? '配对码已过期' : '有效期剩余 ' + cd.label;
+        }
+      }, 1000);
+
+      // Re-sync when a retained (whenHidden: "keep") panel becomes visible again
+      document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) {
+          state.qrError = null;
+          void request('bridge.getState').then((next) => applySnapshot(next)).catch(() => {});
+        }
+      });
+
+      // Smart polling: 2s while awaiting QR scan or QQ /bind; paused when hidden
+      setInterval(() => {
+        if (document.hidden || !state.snap) return;
+        const awaitingQr = state.snap.wechat?.status === 'qr_pending';
+        const awaitingBind = state.channel === 'qq' && getQQStep(state.snap) === 2;
+        if (awaitingQr || awaitingBind) {
+          void request('bridge.getState').then((next) => applySnapshot(next)).catch(() => {});
+        }
+      }, 2000);
+
+      async function init() {
+        if (api && api.on) {
+          api.on('theme', () => {
+            // Orca updates --orca-* CSS variables and html.light/dark automatically
+          });
+        }
+        if (api && api.plugin && api.plugin.on) {
+          api.plugin.on('bridge.state', (next) => {
+            applySnapshot(next);
+          });
+        }
+
+        try {
+          const initial = await request('bridge.getState');
+          // Render immediately without blocking on CLI bot/chat listing
+          applySnapshot(initial);
+          const botsToLoad = [initial.settings.defaultBot];
+          for (const b of initial.bindings || []) botsToLoad.push(b.bot);
+          for (const g of initial.groups || []) botsToLoad.push(g.bot);
+          void loadBotsAndChats(botsToLoad).then(() => render());
+        } catch (err) {
+          rootEl.innerHTML = `<div class="callout danger">加载失败：${escapeHtml(err && err.message ? err.message : String(err))}</div>`;
+        }
+      }
+
+      void init();
+    })();
+  </script>
+</body>
+</html>

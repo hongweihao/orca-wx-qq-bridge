@@ -1,0 +1,132 @@
+{
+  "manifestVersion": 2,
+  "id": "wx-qq-bridge",
+  "name": "微信 & QQ Bridge",
+  "version": "1.0.0",
+  "description": "把 Orca Bot 接入微信与 QQ：微信官方 iLink 扫码私聊、QQ 官方机器人私聊与群 @，支持双向文件传输、出站安全门禁与敏感信息脱敏，零外部运行时依赖。",
+  "homepage": "https://github.com/hongweihao/orca-wx-qq-bridge",
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.291"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "capabilities": [
+    {
+      "kind": "secrets:own"
+    },
+    {
+      "kind": "settings:own"
+    },
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "notifications:show"
+    },
+    {
+      "kind": "agent:read"
+    }
+  ],
+  "contributes": {
+    "settings": [
+      {
+        "key": "defaultBot",
+        "title": "默认 Bot 名称",
+        "description": "新配对、微信扫码登录或新群聊默认路由到的 Orca Bot；留空则自动使用 `orca bot list` 中第一个可用的 Bot",
+        "type": "string",
+        "default": "",
+        "placeholder": "留空 = 自动选择第一个可用 Bot"
+      },
+      {
+        "key": "redactLevel",
+        "title": "出站脱敏级别",
+        "description": "回复发往微信 / QQ 前对敏感信息打码",
+        "type": "string",
+        "default": "strict",
+        "enum": [
+          "strict",
+          "basic",
+          "off"
+        ],
+        "enumLabels": [
+          "严格（密钥 / Token + 手机号 / 邮箱 / 19 位 UID）",
+          "基础（仅密钥 / Token）",
+          "关闭"
+        ]
+      },
+      {
+        "key": "wechatAutoConnect",
+        "title": "启动时自动连接微信",
+        "description": "已完成微信扫码登录时，启动后自动恢复 iLink 长轮询",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "appId",
+        "title": "QQ 机器人 AppID",
+        "description": "在 QQ 开放平台创建的机器人 AppID（AppSecret 请在插件面板中填写，仅加密保存在插件私有密钥存储中）",
+        "type": "string",
+        "default": "",
+        "placeholder": "例如 102000000"
+      },
+      {
+        "key": "groupEnabled",
+        "title": "允许 QQ 群聊（全局总开关）",
+        "description": "默认关闭；开启后还需在面板中按群单独启用",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "autoConnect",
+        "title": "启动时自动连接 QQ 网关",
+        "description": "已配置 AppID 与 AppSecret 时，启动后自动建立 WebSocket 连接",
+        "type": "boolean",
+        "default": true
+      },
+      {
+        "key": "sandbox",
+        "title": "使用 QQ 开放平台沙箱环境",
+        "description": "开启后连接 sandbox.api.sgroup.qq.com（仅用于调试）",
+        "type": "boolean",
+        "default": false
+      }
+    ],
+    "panels": [
+      {
+        "id": "wx-qq-bridge",
+        "title": "微信 & QQ Bridge",
+        "icon": "bot",
+        "entry": "src/panel.html",
+        "ui": "html",
+        "whenHidden": "keep"
+      }
+    ],
+    "statusBarItems": [
+      {
+        "id": "im-status",
+        "text": "IM: 微信○ QQ○",
+        "icon": "bot",
+        "tone": "neutral",
+        "tooltip": "微信 & QQ Bridge 连接状态",
+        "command": "wx-qq-bridge.status"
+      }
+    ],
+    "commands": [
+      {
+        "id": "wx-qq-bridge.status",
+        "title": "微信 & QQ Bridge: 查看连接状态"
+      },
+      {
+        "id": "wx-qq-bridge.reconnect",
+        "title": "微信 & QQ Bridge: 重新连接已配置的渠道"
+      }
+    ],
+    "events": [
+      {
+        "on": "agent.status.changed"
+      }
+    ]
+  }
+}
