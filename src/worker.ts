@@ -301,7 +301,23 @@ export default function activate(orca: OrcaWorkerApi): void {
     },
     getAccount: () => state.wechat.account,
     saveAccount: async (account) => {
-      state.wechat.account = account
+      const prevUserId = state.wechat.account?.ilinkUserId
+      const prevBotId = state.wechat.account?.ilinkBotId
+      if (!account) {
+        state.wechat = createEmptyWeChatState()
+        state.bindings = state.bindings.filter((b) => b.kind !== 'wechat')
+        wechatRouter.clearCachedAttachments()
+      } else {
+        state.wechat.account = account
+        state.wechat.getUpdatesBuf = ''
+        delete state.wechat.lastContextToken
+        if (prevUserId && (prevUserId !== account.ilinkUserId || prevBotId !== account.ilinkBotId)) {
+          state.bindings = state.bindings.filter(
+            (b) => b.kind !== 'wechat' || b.scope === `wechat:${account.ilinkUserId}`
+          )
+          wechatRouter.clearCachedAttachments()
+        }
+      }
       await saveState(state)
       broadcastState()
     },
@@ -309,6 +325,12 @@ export default function activate(orca: OrcaWorkerApi): void {
     saveUpdatesBuf: async (buf) => {
       state.wechat.getUpdatesBuf = buf
       await saveState(state)
+    },
+    clearContextToken: async () => {
+      if (state.wechat.lastContextToken !== undefined) {
+        delete state.wechat.lastContextToken
+        await saveState(state)
+      }
     },
     onMessage: async (msg) => {
       await wechatRouter.handleMessage(msg)
@@ -690,7 +712,7 @@ export default function activate(orca: OrcaWorkerApi): void {
 
   orca.panels.handle('wechat.cancelQrLogin', async () => {
     await readyPromise
-    wechatAdapter.cancelQrLogin()
+    await wechatAdapter.cancelQrLogin()
     return buildSnapshot()
   })
 
@@ -720,6 +742,18 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (!account || !token || !token.trim()) {
       return toStrictJson({ ok: false, message: '微信尚未登录，请先扫码绑定。' })
     }
+    if (wechatStatus === 'qr_pending') {
+      return toStrictJson({
+        ok: false,
+        message: '当前正在等待微信扫码换绑，请先完成扫码或取消换绑后再发测试。'
+      })
+    }
+    if (wechatStatus === 'reauth_required') {
+      return toStrictJson({
+        ok: false,
+        message: '微信登录会话已失效，请重新扫码绑定后再发测试。'
+      })
+    }
     const ctxToken = state.wechat.lastContextToken
     if (!ctxToken) {
       return toStrictJson({
@@ -740,6 +774,29 @@ export default function activate(orca: OrcaWorkerApi): void {
       return toStrictJson({ ok: true, message: '测试消息已发送，请查看手机微信。' })
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err)
+      const isPrepareFailed = /\bret=-2\b/i.test(reason) || /prepare failed/i.test(reason)
+      const isAuthExpired = /\berrcode=-14\b|\bret=-14\b|\bHTTP 401\b/i.test(reason)
+      if (isPrepareFailed) {
+        if (state.wechat.lastContextToken !== undefined) {
+          delete state.wechat.lastContextToken
+          await saveState(state)
+        }
+        appendLog('warn', `发送微信测试消息失败（会话 context_token 已过期或与当前绑定不匹配，已清除缓存）: ${reason}`)
+        broadcastState()
+        return toStrictJson({
+          ok: false,
+          message:
+            '发送失败：微信回复会话已过期或与当前绑定不匹配（prepare failed）。请先在手机微信里给机器人发一句「你好」以刷新会话，再重新测试；若仍失败请点击「重新扫码换绑」。'
+        })
+      }
+      if (isAuthExpired) {
+        appendLog('warn', `发送微信测试消息失败（登录授权已失效）: ${reason}`)
+        broadcastState()
+        return toStrictJson({
+          ok: false,
+          message: '发送失败：微信登录授权已失效，请点击「重新扫码换绑」重新授权。'
+        })
+      }
       appendLog('warn', `发送微信测试消息失败: ${reason}`)
       broadcastState()
       return toStrictJson({ ok: false, message: `发送失败：${reason.slice(0, 120)}` })

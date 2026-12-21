@@ -794,6 +794,10 @@
         forceQQStep1: false,
         confirmLogoutWx: false,
         confirmUnbindQQ: false,
+        wxRebinding: false,
+        wxAdvancedOpen: false,
+        qqAdvancedOpen: false,
+        qqStep1AdvancedOpen: false,
         hideWxTip: safeStorageGet(STORAGE_TIP_KEY, '0') === '1',
         qrLoading: false,
         qrError: null,
@@ -910,10 +914,29 @@
         const uid = snap?.wechat?.account?.ilinkUserId;
         const bindings = snap?.bindings || [];
         if (uid) {
-          const exact = bindings.find((b) => b.scope === 'wechat:' + uid);
-          if (exact) return exact;
+          return bindings.find((b) => b.scope === 'wechat:' + uid);
         }
         return bindings.find((b) => b.kind === 'wechat');
+      }
+
+      function shouldShowWeChatQrView(snap) {
+        if (!snap) return false;
+        const wx = snap.wechat;
+        if (!wx.account || !wx.hasToken || wx.status === 'reauth_required') {
+          return true;
+        }
+        if (state.wxRebinding || wx.status === 'qr_pending' || state.qrLoading) {
+          return true;
+        }
+        if (
+          wx.qr.status === 'loading' ||
+          wx.qr.status === 'wait' ||
+          wx.qr.status === 'scaned' ||
+          (Boolean(state.qrError) && wx.status === 'error')
+        ) {
+          return true;
+        }
+        return false;
       }
 
       function getQQStep(snap) {
@@ -982,8 +1005,30 @@
           state.forceQQStep1 = false;
           showToast('QQ Owner 绑定成功！');
         }
-        if (!prevWxAcc && next.wechat?.account) {
+        const nextWxAcc = next.wechat?.account || null;
+        const wxJustBound = Boolean(!prevWxAcc && nextWxAcc);
+        const wxJustRebound = Boolean(
+          prevWxAcc &&
+          nextWxAcc &&
+          (prevWxAcc.ilinkUserId !== nextWxAcc.ilinkUserId ||
+            prevWxAcc.ilinkBotId !== nextWxAcc.ilinkBotId ||
+            prevWxAcc.boundAt !== nextWxAcc.boundAt)
+        );
+        if (!nextWxAcc) {
+          state.wxRebinding = false;
+        } else if (wxJustRebound) {
+          state.wxRebinding = false;
+          state.qrError = null;
+          state.confirmLogoutWx = false;
+          showToast('微信换绑成功！请先在微信里给机器人发一句「你好」以激活回复');
+        } else if (wxJustBound) {
+          state.wxRebinding = false;
+          state.qrError = null;
+          state.confirmLogoutWx = false;
           showToast('微信扫码登录成功！');
+        } else if (!state.qrLoading && next.wechat?.qr?.status === 'confirmed') {
+          state.wxRebinding = false;
+          state.qrError = null;
         }
 
         maybeAutoTrigger();
@@ -1008,14 +1053,18 @@
         });
       }
 
+      let qrRequestSeq = 0;
+
       async function triggerWeChatQrLogin(isManual = false) {
         if (state.qrLoading) return;
+        const reqSeq = ++qrRequestSeq;
         state.qrLoading = true;
         state.qrError = null;
         render();
 
         try {
           const next = await withTimeout(request('wechat.startQrLogin'), 12000, '获取微信二维码');
+          if (reqSeq !== qrRequestSeq) return;
           state.qrLoading = false;
           if (next && next.wechat && next.wechat.qr && next.wechat.qr.status === 'error') {
             state.qrError = next.wechat.qr.message || '获取二维码失败，请重试';
@@ -1026,9 +1075,10 @@
           }
           if (next) applySnapshot(next);
           if (isManual && !state.qrError) {
-            showToast('已刷新微信登录二维码');
+            showToast(state.wxRebinding ? '已生成换绑二维码，请使用目标微信扫码' : '已刷新微信登录二维码');
           }
         } catch (err) {
+          if (reqSeq !== qrRequestSeq) return;
           state.qrLoading = false;
           state.qrError = (err && err.message) ? err.message : '获取微信二维码失败，请重试';
           render();
@@ -1118,10 +1168,12 @@
 
       function renderWeChat(snap) {
         const wx = snap.wechat;
-        const isBound = Boolean(wx.account && wx.hasToken && wx.status !== 'reauth_required');
+        const hasBoundAccount = Boolean(wx.account && wx.hasToken);
+        const showQrView = shouldShowWeChatQrView(snap);
+        const isRebindFlow = hasBoundAccount && wx.status !== 'reauth_required';
         const info = wxStatusInfo(wx.status);
 
-        if (!isBound) {
+        if (showQrView) {
           const qr = wx.qr || { status: 'idle' };
           const cd = formatCountdown(qr.expiresAt, 5 * 60 * 1000);
           const isExpired = qr.status === 'expired' || (qr.status === 'wait' && qr.expiresAt && cd.expired);
@@ -1134,7 +1186,10 @@
               <div class="col" style="align-items:center;padding:12px;text-align:center;gap:8px;">
                 <span class="text-sm" style="color:var(--err-red);font-weight:600;">获取二维码失败</span>
                 <span class="text-xs" style="color:#4b5563;">${escapeHtml(errText)}</span>
-                <button class="btn btn-primary btn-sm" data-action="wx-refresh-qr">重新生成二维码</button>
+                <div class="row" style="gap:6px;flex-wrap:wrap;justify-content:center;">
+                  <button class="btn btn-primary btn-sm" data-action="wx-refresh-qr">重新生成二维码</button>
+                  ${isRebindFlow ? '<button class="btn btn-sm" data-action="wx-cancel-qr">取消换绑</button>' : ''}
+                </div>
               </div>
             `;
           } else if (qr.qrSvg) {
@@ -1169,7 +1224,10 @@
             : isExpired
             ? `<div class="qr-overlay expired">
                  <div style="font-weight:600;font-size:13px;">二维码已过期</div>
-                 <button class="btn btn-primary btn-sm" data-action="wx-refresh-qr">点击刷新</button>
+                 <div class="row" style="gap:6px;">
+                   <button class="btn btn-primary btn-sm" data-action="wx-refresh-qr">点击刷新</button>
+                   ${isRebindFlow ? '<button class="btn btn-sm" data-action="wx-cancel-qr">取消换绑</button>' : ''}
+                 </div>
                </div>`
             : '';
 
@@ -1178,11 +1236,17 @@
               <div class="callout danger">
                 <span>微信登录会话已失效，请重新扫码授权。</span>
               </div>
+            ` : isRebindFlow ? `
+              <div class="callout">
+                <span class="muted">当前已绑定 <span class="mono">${escapeHtml(maskId(wx.account.ilinkUserId))}</span>，扫码确认后将切换为新账号并重置旧会话缓存。</span>
+              </div>
             ` : ''}
             <div class="card">
               <div class="card-header">
-                <span class="card-title">微信扫码连接</span>
-                <span class="text-xs muted">${isScaned ? '等待手机确认…' : '请打开手机微信扫一扫'}</span>
+                <span class="card-title">${isRebindFlow ? '微信扫码换绑' : '微信扫码连接'}</span>
+                ${isRebindFlow
+                  ? `<button class="btn btn-ghost btn-sm" style="padding:2px 6px;" data-action="wx-cancel-qr">取消换绑</button>`
+                  : `<span class="text-xs muted">${isScaned ? '等待手机确认…' : '请打开手机微信扫一扫'}</span>`}
               </div>
 
               <div class="qr-hero">
@@ -1234,6 +1298,12 @@
                 <button class="btn btn-sm" data-action="wx-toggle-conn" ${state.busy ? 'disabled' : ''}>${isRunning ? '断开' : '连接'}</button>
               </div>
             </div>
+            ${wx.status === 'error' && wx.statusDetail ? `
+              <div class="callout danger" style="align-items:center;">
+                <span>${escapeHtml(wx.statusDetail)}</span>
+                <button class="btn btn-sm" style="flex-shrink:0;" data-action="wx-rescan" ${state.busy ? 'disabled' : ''}>重新扫码</button>
+              </div>
+            ` : ''}
           </div>
 
           <div class="card">
@@ -1262,7 +1332,7 @@
             </div>
           ` : ''}
 
-          <details class="collapsible">
+          <details class="collapsible" data-collapsible="wx-advanced" ${state.wxAdvancedOpen || state.confirmLogoutWx ? 'open' : ''}>
             <summary>高级与账号</summary>
             <div class="collapsible-body">
               <div class="col text-xs muted" style="gap:3px;">
@@ -1343,7 +1413,7 @@
                 </button>
               </div>
 
-              <details class="collapsible">
+              <details class="collapsible" data-collapsible="qq-step1-advanced" ${state.qqStep1AdvancedOpen ? 'open' : ''}>
                 <summary>高级配置</summary>
                 <div class="collapsible-body">
                   <label class="switch-row">
@@ -1505,7 +1575,7 @@
             ${groupsHtml}
           </div>
 
-          <details class="collapsible">
+          <details class="collapsible" data-collapsible="qq-advanced" ${state.qqAdvancedOpen || state.confirmUnbindQQ ? 'open' : ''}>
             <summary>成员白名单与高级设置</summary>
             <div class="collapsible-body">
               <div class="col">
@@ -1688,6 +1758,17 @@
         `;
       }
 
+      // Preserve <details> open state across full re-renders
+      rootEl.addEventListener('toggle', (ev) => {
+        const el = ev.target;
+        if (!el || !el.dataset || !el.dataset.collapsible) return;
+        const key = el.dataset.collapsible;
+        const isOpen = Boolean(el.open);
+        if (key === 'wx-advanced') state.wxAdvancedOpen = isOpen;
+        else if (key === 'qq-advanced') state.qqAdvancedOpen = isOpen;
+        else if (key === 'qq-step1-advanced') state.qqStep1AdvancedOpen = isOpen;
+      }, true);
+
       // Preserve draft inputs as user types
       rootEl.addEventListener('input', (ev) => {
         const t = ev.target;
@@ -1824,8 +1905,20 @@
           } else if (action === 'log-filter') {
             state.logFilter = el.dataset.filter;
             render();
-          } else if (action === 'wx-refresh-qr' || action === 'wx-rescan') {
+          } else if (action === 'wx-refresh-qr') {
             await triggerWeChatQrLogin(true);
+          } else if (action === 'wx-rescan') {
+            state.wxRebinding = true;
+            state.confirmLogoutWx = false;
+            await triggerWeChatQrLogin(true);
+          } else if (action === 'wx-cancel-qr') {
+            qrRequestSeq += 1;
+            state.wxRebinding = false;
+            state.qrError = null;
+            state.qrLoading = false;
+            const next = await request('wechat.cancelQrLogin');
+            applySnapshot(next);
+            showToast('已取消换绑');
           } else if (action === 'wx-toggle-conn') {
             const st = state.snap.wechat.status;
             const running = st === 'connected' || st === 'connecting' || st === 'reconnecting';
@@ -1840,14 +1933,19 @@
             if (res.snapshot) applySnapshot(res.snapshot);
             showToast('已清理 ' + (res.removedFiles || 0) + ' 个缓存文件');
           } else if (action === 'wx-logout-ask') {
+            state.wxAdvancedOpen = true;
             state.confirmLogoutWx = true;
             render();
           } else if (action === 'wx-logout-cancel') {
             state.confirmLogoutWx = false;
             render();
           } else if (action === 'wx-logout-confirm') {
+            qrRequestSeq += 1;
             state.confirmLogoutWx = false;
+            state.wxAdvancedOpen = false;
+            state.wxRebinding = false;
             state.qrError = null;
+            state.qrLoading = false;
             const next = await request('wechat.logout');
             applySnapshot(next);
             showToast('已退出微信登录');
@@ -1970,6 +2068,7 @@
             applySnapshot(next);
             showToast('已移除成员');
           } else if (action === 'qq-unbind-ask') {
+            state.qqAdvancedOpen = true;
             state.confirmUnbindQQ = true;
             render();
           } else if (action === 'qq-unbind-cancel') {
@@ -2038,7 +2137,9 @@
       // Smart polling: 2s while awaiting QR scan or QQ /bind; paused when hidden
       setInterval(() => {
         if (document.hidden || !state.snap) return;
-        const awaitingQr = state.snap.wechat?.status === 'qr_pending';
+        const awaitingQr =
+          state.snap.wechat?.status === 'qr_pending' ||
+          state.snap.wechat?.qr?.status === 'scaned';
         const awaitingBind = state.channel === 'qq' && getQQStep(state.snap) === 2;
         if (awaitingQr || awaitingBind) {
           void request('bridge.getState').then((next) => applySnapshot(next)).catch(() => {});

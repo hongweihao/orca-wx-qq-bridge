@@ -16,8 +16,7 @@ export function findQQOwnerBinding(bindings: readonly Binding[]): Binding | unde
 
 export function findWeChatBinding(bindings: readonly Binding[], userId?: string): Binding | undefined {
   if (userId) {
-    const exact = bindings.find((b) => b.scope === `wechat:${userId}`)
-    if (exact) return exact
+    return bindings.find((b) => b.scope === `wechat:${userId}`)
   }
   return bindings.find((b) => b.kind === 'wechat')
 }
@@ -142,6 +141,49 @@ export function wechatStatusLabel(status: WeChatChannelStatus): string {
   }
 }
 
+export function hasBoundWeChatAccount(snap: BridgeSnapshot | null): boolean {
+  if (!snap) return false
+  return Boolean(snap.wechat.account && snap.wechat.hasToken)
+}
+
+export function didWeChatAccountChange(
+  prev: BridgeSnapshot['wechat']['account'],
+  next: BridgeSnapshot['wechat']['account']
+): boolean {
+  if (!prev || !next) return false
+  return (
+    prev.ilinkUserId !== next.ilinkUserId ||
+    prev.ilinkBotId !== next.ilinkBotId ||
+    prev.boundAt !== next.boundAt
+  )
+}
+
+export function shouldShowWeChatQrView(params: {
+  snap: BridgeSnapshot | null
+  rebindMode: boolean
+  qrLoading: boolean
+  qrError: string | null
+}): boolean {
+  const { snap, rebindMode, qrLoading, qrError } = params
+  if (!snap) return false
+  const wx = snap.wechat
+  if (!wx.account || !wx.hasToken || wx.status === 'reauth_required') {
+    return true
+  }
+  if (rebindMode || wx.status === 'qr_pending' || qrLoading) {
+    return true
+  }
+  if (
+    wx.qr.status === 'loading' ||
+    wx.qr.status === 'wait' ||
+    wx.qr.status === 'scaned' ||
+    (Boolean(qrError) && wx.status === 'error')
+  ) {
+    return true
+  }
+  return false
+}
+
 export function shouldAutoStartWeChatQr(params: {
   channel: string
   snap: BridgeSnapshot | null
@@ -171,9 +213,12 @@ export function resolveWeChatQrViewState(params: {
   if (qrError || qr.status === 'error') {
     return { mode: 'error', errorMessage: qrError || qr.message || '获取二维码失败，请重试' }
   }
+  if (qr.status === 'expired') {
+    return { mode: 'expired' }
+  }
   if (qr.qrSvg) {
     if (qr.status === 'scaned') return { mode: 'scaned' }
-    if (qr.status === 'expired' || (qr.status === 'wait' && qr.expiresAt && qr.expiresAt <= nowMs)) {
+    if (qr.status === 'wait' && qr.expiresAt && qr.expiresAt <= nowMs) {
       return { mode: 'expired' }
     }
     return { mode: 'ready' }

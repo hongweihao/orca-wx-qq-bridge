@@ -4,12 +4,15 @@ import { assert, describe, test } from 'orca/testing'
 import {
   buildRedactedDiagnostics,
   computeQQWizardStep,
+  didWeChatAccountChange,
   filterLogs,
+  findWeChatBinding,
   formatCountdown,
   formatQQErrorFriendly,
   maskId,
   resolveWeChatQrViewState,
-  shouldAutoStartWeChatQr
+  shouldAutoStartWeChatQr,
+  shouldShowWeChatQrView
 } from './panel-view'
 import type { BridgeSnapshot } from './protocol'
 
@@ -158,6 +161,92 @@ describe('微信 & QQ Bridge HTML panel view-model & asset checks', () => {
     })
     const readyView = resolveWeChatQrViewState({ snap: readySnap, qrLoading: false, qrError: null })
     assert.equal(readyView.mode, 'ready')
+
+    // Expired state even after qrSvg is cleared
+    const expiredSnap = makeSnap({
+      wechat: {
+        ...idleSnap.wechat,
+        status: 'disconnected',
+        qr: { status: 'expired', message: '二维码已多次过期' }
+      }
+    })
+    assert.equal(resolveWeChatQrViewState({ snap: expiredSnap, qrLoading: false, qrError: null }).mode, 'expired')
+  })
+
+  test('shows WeChat QR view during rebind even when an account is already bound, and detects account switch cleanly', () => {
+    const boundAccount = {
+      ilinkBotId: 'wx_bot_1',
+      ilinkUserId: 'wx_user_1',
+      baseUrl: 'https://ilinkai.weixin.qq.com',
+      cdnBaseUrl: 'https://novac2c.cdn.weixin.qq.com/c2c',
+      boundAt: 1000
+    }
+    const connectedSnap = makeSnap({
+      wechat: {
+        status: 'connected',
+        statusDetail: '已连接',
+        hasToken: true,
+        account: boundAccount,
+        qr: { status: 'confirmed' },
+        queueDepth: 0
+      },
+      bindings: [
+        {
+          scope: 'wechat:wx_user_1',
+          kind: 'wechat',
+          targetId: 'wx_user_1',
+          bot: 'my-bot',
+          sessionId: 'orca_session_id:s1',
+          role: 'owner',
+          enabled: true,
+          createdAt: 1000
+        }
+      ]
+    })
+
+    // Normal connected state stays on workbench
+    assert.equal(
+      shouldShowWeChatQrView({ snap: connectedSnap, rebindMode: false, qrLoading: false, qrError: null }),
+      false
+    )
+    // Clicking "重新扫码换绑" switches to QR view immediately
+    assert.equal(
+      shouldShowWeChatQrView({ snap: connectedSnap, rebindMode: true, qrLoading: true, qrError: null }),
+      true
+    )
+    // Worker in qr_pending shows QR view even when panel reopens with rebindMode=false
+    const rebindingSnap = makeSnap({
+      wechat: {
+        ...connectedSnap.wechat,
+        status: 'qr_pending',
+        qr: { status: 'wait', qrSvg: '<svg></svg>', expiresAt: Date.now() + 60_000 }
+      }
+    })
+    assert.equal(
+      shouldShowWeChatQrView({ snap: rebindingSnap, rebindMode: false, qrLoading: false, qrError: null }),
+      true
+    )
+    // Expired QR during rebind keeps user on QR view so they can refresh or cancel
+    const rebindExpiredSnap = makeSnap({
+      wechat: {
+        ...connectedSnap.wechat,
+        status: 'disconnected',
+        qr: { status: 'expired' }
+      }
+    })
+    assert.equal(
+      shouldShowWeChatQrView({ snap: rebindExpiredSnap, rebindMode: true, qrLoading: false, qrError: null }),
+      true
+    )
+
+    // Account change detection covers userId, botId, or boundAt updates
+    assert.equal(didWeChatAccountChange(boundAccount, { ...boundAccount }), false)
+    assert.equal(didWeChatAccountChange(boundAccount, { ...boundAccount, ilinkUserId: 'wx_user_2' }), true)
+    assert.equal(didWeChatAccountChange(boundAccount, { ...boundAccount, boundAt: 2000 }), true)
+
+    // findWeChatBinding does not fall back to another user's binding when userId is given
+    assert.equal(findWeChatBinding(connectedSnap.bindings, 'wx_user_1')?.targetId, 'wx_user_1')
+    assert.equal(findWeChatBinding(connectedSnap.bindings, 'wx_user_2'), undefined)
   })
 
   test('every RPC called by src/panel.html is registered in src/worker.ts and input is strict-JSON sanitized', async () => {
@@ -190,6 +279,14 @@ describe('微信 & QQ Bridge HTML panel view-model & asset checks', () => {
     assert.ok(html.includes('toStrictJsonInput'))
     assert.ok(html.includes('JSON.parse(JSON.stringify(value))'))
     assert.ok(!html.includes('sessionId: undefined'))
+    // Verify rebind QR flow, cancel RPC, and collapsible open-state preservation
+    assert.ok(panelRpcs.has('wechat.startQrLogin'))
+    assert.ok(panelRpcs.has('wechat.cancelQrLogin'))
+    assert.ok(panelRpcs.has('wechat.logout'))
+    assert.ok(html.includes('shouldShowWeChatQrView'))
+    assert.ok(html.includes('data-action="wx-cancel-qr"'))
+    assert.ok(html.includes('data-collapsible="wx-advanced"'))
+    assert.ok(html.includes('state.wxAdvancedOpen || state.confirmLogoutWx'))
   })
 
   test('src/panel.html uses Orca CSS variables and contains zero external CDN/network assets', async () => {

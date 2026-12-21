@@ -88,6 +88,10 @@ export class WeChatRouter {
     return total
   }
 
+  clearCachedAttachments(): void {
+    this.attachmentCache.clearScopePrefix('wechat:')
+  }
+
   private enqueue(sessionKey: string, task: () => Promise<void>): Promise<void> {
     const prev = this.sessionQueues.get(sessionKey) ?? Promise.resolve()
     this.queueDepths.set(sessionKey, (this.queueDepths.get(sessionKey) ?? 0) + 1)

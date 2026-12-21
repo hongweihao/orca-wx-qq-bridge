@@ -333,4 +333,13 @@ export class RecentAttachmentCache {
     }
     return entry.attachments
   }
+
+  clearScopePrefix(prefix: string): void {
+    this.entries = this.entries.filter((e) => !e.scope.startsWith(prefix))
+    for (const key of Array.from(this.pendingByScope.keys())) {
+      if (key.startsWith(prefix)) {
+        this.pendingByScope.delete(key)
+      }
+    }
+  }
 }

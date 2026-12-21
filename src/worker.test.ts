@@ -132,4 +132,252 @@ describe('微信 & QQ Bridge worker', () => {
     assert.deepEqual(worker.refusals, [])
     await worker.deactivate()
   })
+
+  test('WeChat rebind, cancel, thorough logout, and sendTestMessage prepare-failed recovery', async () => {
+    process.env.WX_QQ_BRIDGE_NO_AUTOCONNECT = '1'
+    const originalFetch = globalThis.fetch
+
+    let qrConfirmed = false
+    let sendMessageMode: 'prepare_failed' | 'stale_token' | 'ok' = 'prepare_failed'
+    const getUpdatesTokens: string[] = []
+    const getUpdatesCursors: string[] = []
+    let newPollStartedResolve!: () => void
+    const newPollStarted = new Promise<void>((r) => {
+      newPollStartedResolve = r
+    })
+
+    globalThis.fetch = (async (input, init) => {
+      const url = String(input)
+      const headers = (init?.headers ?? {}) as Record<string, string>
+      const auth = headers.Authorization ?? headers.authorization ?? ''
+
+      if (url.includes('get_bot_qrcode')) {
+        return new Response(
+          JSON.stringify({
+            qrcode: 'qr_worker_rebind',
+            qrcode_img_content: 'https://liteapp.weixin.qq.com/q/WorkerRebind?qrcode=qr_worker_rebind&bot_type=3',
+            ret: 0
+          }),
+          { status: 200 }
+        )
+      }
+
+      if (url.includes('get_qrcode_status')) {
+        if (!qrConfirmed) {
+          return await new Promise<Response>((_resolve, reject) => {
+            const sig = init?.signal
+            const abortNow = () => {
+              const err = new Error('aborted')
+              err.name = 'AbortError'
+              reject(err)
+            }
+            if (sig?.aborted) {
+              abortNow()
+              return
+            }
+            sig?.addEventListener('abort', abortNow, { once: true })
+          })
+        }
+        return new Response(
+          JSON.stringify({
+            status: 'confirmed',
+            bot_token: 'wx_new_secret_token',
+            ilink_bot_id: 'wx_bot_new_222',
+            ilink_user_id: 'wx_user_new_222',
+            baseurl: 'https://rebind.ilinkai.weixin.qq.com'
+          }),
+          { status: 200 }
+        )
+      }
+
+      if (url.includes('getupdates')) {
+        const body = JSON.parse(String(init?.body || '{}')) as { get_updates_buf?: string }
+        getUpdatesTokens.push(auth)
+        getUpdatesCursors.push(body.get_updates_buf ?? '')
+        if (auth === 'Bearer wx_new_secret_token') {
+          newPollStartedResolve()
+        }
+        return await new Promise<Response>((_resolve, reject) => {
+          const sig = init?.signal
+          const abortNow = () => {
+            const err = new Error('aborted')
+            err.name = 'AbortError'
+            reject(err)
+          }
+          if (sig?.aborted) {
+            abortNow()
+            return
+          }
+          sig?.addEventListener('abort', abortNow, { once: true })
+        })
+      }
+
+      if (url.includes('sendmessage')) {
+        if (sendMessageMode === 'prepare_failed') {
+          return new Response(
+            JSON.stringify({ ret: -2, errcode: 0, errmsg: 'prepare failed' }),
+            { status: 200 }
+          )
+        }
+        if (sendMessageMode === 'stale_token') {
+          return new Response(
+            JSON.stringify({ ret: 0, errcode: -14, errmsg: 'session expired' }),
+            { status: 200 }
+          )
+        }
+        return new Response(JSON.stringify({ ret: 0, message_id: 'm_ok' }), { status: 200 })
+      }
+
+      return new Response('{}', { status: 200 })
+    }) as typeof globalThis.fetch
+
+    const host = mockHost({
+      settings: {
+        appId: '',
+        defaultBot: 'my-bot',
+        groupEnabled: false,
+        redactLevel: 'strict',
+        autoConnect: false,
+        sandbox: false,
+        wechatAutoConnect: false
+      },
+      secrets: {
+        'wechat.botToken': 'wx_old_secret_token'
+      },
+      storage: {
+        'bridge.state': {
+          bindings: [
+            {
+              scope: 'wechat:wx_user_old_111',
+              kind: 'wechat',
+              targetId: 'wx_user_old_111',
+              bot: 'my-bot',
+              sessionId: 'orca_session_id:old-home',
+              role: 'owner',
+              enabled: true,
+              createdAt: 100
+            },
+            {
+              scope: 'c2c:qq_owner_keep',
+              kind: 'c2c',
+              targetId: 'qq_owner_keep',
+              bot: 'my-bot',
+              sessionId: 'orca_session_id:qq-home',
+              role: 'owner',
+              enabled: true,
+              createdAt: 100
+            }
+          ],
+          members: [],
+          groups: {},
+          pairingCode: null,
+          gateway: {},
+          pending: [],
+          unauthorizedNotified: {},
+          wechat: {
+            account: {
+              ilinkBotId: 'wx_bot_old_111',
+              ilinkUserId: 'wx_user_old_111',
+              baseUrl: 'https://ilinkai.weixin.qq.com',
+              cdnBaseUrl: 'https://novac2c.cdn.weixin.qq.com/c2c',
+              boundAt: 100
+            },
+            getUpdatesBuf: 'stale_sync_buf_111',
+            lastContextToken: 'stale_ctx_token_111'
+          }
+        }
+      }
+    })
+
+    const worker = await mountWorker(main, { host })
+    try {
+      // 1. sendTestMessage with stale context_token -> ret=-2 prepare failed -> clears lastContextToken & guides user
+      const prepareFailRes = await worker.request('wechat.sendTestMessage')
+      assert.equal(prepareFailRes.ok, false)
+      assert.ok(prepareFailRes.message.includes('prepare failed'))
+      assert.ok(prepareFailRes.message.includes('你好'))
+
+      const storedAfterPrepareFail = host.data().storage['bridge.state'] as {
+        wechat: { lastContextToken?: string }
+      }
+      assert.equal(storedAfterPrepareFail.wechat.lastContextToken, undefined)
+
+      // Next sendTestMessage immediately reports missing context_token without hitting API
+      const noCtxRes = await worker.request('wechat.sendTestMessage')
+      assert.equal(noCtxRes.ok, false)
+      assert.ok(noCtxRes.message.includes('context_token'))
+
+      // 2. Start WeChat long-poll, then start QR rebind -> test cancel -> then confirm rebind
+      await worker.request('wechat.connect')
+      const qrSnap = await worker.request('wechat.startQrLogin')
+      assert.equal(qrSnap.wechat.status, 'qr_pending')
+      assert.equal(qrSnap.wechat.qr.status, 'wait')
+      assert.ok(qrSnap.wechat.qr.qrSvg?.startsWith('<svg'))
+
+      // sendTestMessage while qr_pending reports clear guidance
+      const duringQrRes = await worker.request('wechat.sendTestMessage')
+      assert.equal(duringQrRes.ok, false)
+      assert.ok(duringQrRes.message.includes('扫码换绑'))
+
+      // Cancel QR rebind returns cleanly and resumes previous connection
+      const afterCancel = await worker.request('wechat.cancelQrLogin')
+      assert.equal(afterCancel.wechat.qr.status, 'idle')
+      assert.equal(afterCancel.wechat.account?.ilinkUserId, 'wx_user_old_111')
+
+      // Now perform real rebind (confirm new account)
+      qrConfirmed = true
+      await worker.request('wechat.startQrLogin')
+      await newPollStarted
+
+      const afterRebind = await worker.request('bridge.getState')
+      assert.equal(afterRebind.wechat.account?.ilinkUserId, 'wx_user_new_222')
+      assert.equal(afterRebind.wechat.account?.ilinkBotId, 'wx_bot_new_222')
+      assert.equal(afterRebind.wechat.account?.baseUrl, 'https://rebind.ilinkai.weixin.qq.com')
+      assert.equal(afterRebind.wechat.hasToken, true)
+
+      const hostDataAfterRebind = host.data()
+      assert.equal(hostDataAfterRebind.secrets['wechat.botToken'], 'wx_new_secret_token')
+      const storedAfterRebind = hostDataAfterRebind.storage['bridge.state'] as {
+        bindings: Array<{ scope: string; kind: string }>
+        wechat: { getUpdatesBuf: string; lastContextToken?: string }
+      }
+      assert.equal(storedAfterRebind.wechat.getUpdatesBuf, '')
+      assert.equal(storedAfterRebind.wechat.lastContextToken, undefined)
+      // Old WeChat binding removed while QQ binding preserved
+      assert.ok(!storedAfterRebind.bindings.some((b) => b.scope === 'wechat:wx_user_old_111'))
+      assert.ok(storedAfterRebind.bindings.some((b) => b.scope === 'c2c:qq_owner_keep'))
+
+      // New long-poll started with new token and empty cursor
+      const newIdx = getUpdatesTokens.indexOf('Bearer wx_new_secret_token')
+      assert.ok(newIdx >= 0)
+      assert.equal(getUpdatesCursors[newIdx], '')
+
+      // Secrets never leak to logs or storage
+      assert.ok(!JSON.stringify(hostDataAfterRebind.storage).includes('wx_new_secret_token'))
+      assert.ok(!worker.logs.join('\n').includes('wx_new_secret_token'))
+
+      // 3. Thorough logout clears secrets, account, syncBuf, contextToken, and wechat bindings
+      await worker.request('bridge.setWeChatTarget', { bot: 'my-bot', sessionId: 'orca_session_id:new-home' })
+      const afterLogout = await worker.request('wechat.logout')
+      assert.equal(afterLogout.wechat.status, 'unconfigured')
+      assert.equal(afterLogout.wechat.hasToken, false)
+      assert.equal(afterLogout.wechat.account, null)
+      assert.ok(!afterLogout.bindings.some((b) => b.kind === 'wechat'))
+      assert.ok(afterLogout.bindings.some((b) => b.scope === 'c2c:qq_owner_keep'))
+
+      const hostDataAfterLogout = host.data()
+      assert.equal(hostDataAfterLogout.secrets['wechat.botToken'], undefined)
+      const storedAfterLogout = hostDataAfterLogout.storage['bridge.state'] as {
+        wechat: { account: unknown; getUpdatesBuf: string; lastContextToken?: string }
+      }
+      assert.equal(storedAfterLogout.wechat.account, null)
+      assert.equal(storedAfterLogout.wechat.getUpdatesBuf, '')
+      assert.equal(storedAfterLogout.wechat.lastContextToken, undefined)
+
+      assert.deepEqual(worker.refusals, [])
+    } finally {
+      globalThis.fetch = originalFetch
+      await worker.deactivate()
+    }
+  })
 })

@@ -263,6 +263,332 @@ describe('WeChatILinkAdapter (QR login & long-poll)', () => {
     assert.ok(statuses.includes('reauth_required'))
     assert.ok(expiredReason.includes('-14'))
   })
+
+  test('rebinds while already connected: aborts old long-poll, overwrites credentials, clears syncBuf/contextToken/seenIds, and restarts long-poll with new account', async () => {
+    let oldPollAborted = false
+    const getUpdatesAuthHeaders: string[] = []
+    const getUpdatesCursors: string[] = []
+    const getUpdatesUrls: string[] = []
+    const receivedFromNew: string[] = []
+    let oldPollStartedResolve!: () => void
+    const oldPollStarted = new Promise<void>((r) => {
+      oldPollStartedResolve = r
+    })
+    let newPollHandledResolve!: () => void
+    const newPollHandled = new Promise<void>((r) => {
+      newPollHandledResolve = r
+    })
+
+    const mockFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = String(input)
+      const headers = (init?.headers ?? {}) as Record<string, string>
+      const auth = headers.Authorization ?? headers.authorization ?? ''
+
+      if (url.includes('getupdates')) {
+        const body = JSON.parse(String(init?.body || '{}')) as { get_updates_buf?: string }
+        getUpdatesAuthHeaders.push(auth)
+        getUpdatesCursors.push(body.get_updates_buf ?? '')
+        getUpdatesUrls.push(url)
+
+        if (auth === 'Bearer tok_old') {
+          if (getUpdatesAuthHeaders.filter((h) => h === 'Bearer tok_old').length === 1) {
+            // First poll delivers msg_shared so seenMsgIds records it on old account
+            return new Response(
+              JSON.stringify({
+                ret: 0,
+                get_updates_buf: 'cursor_old_2',
+                msgs: [
+                  {
+                    message_id: 'msg_shared',
+                    from_user_id: 'user_old',
+                    message_type: MessageType.USER,
+                    item_list: [{ type: 1, text_item: { text: 'old hi' } }]
+                  }
+                ]
+              }),
+              { status: 200 }
+            )
+          }
+          // Second poll blocks until aborted by startQrLogin
+          oldPollStartedResolve()
+          return await new Promise<Response>((_resolve, reject) => {
+            const sig = init?.signal
+            const abortNow = () => {
+              oldPollAborted = true
+              const err = new Error('aborted')
+              err.name = 'AbortError'
+              reject(err)
+            }
+            if (sig?.aborted) {
+              abortNow()
+              return
+            }
+            sig?.addEventListener('abort', abortNow, { once: true })
+          })
+        }
+
+        // New account poll
+        if (auth === 'Bearer tok_new' && receivedFromNew.length === 0) {
+          return new Response(
+            JSON.stringify({
+              ret: 0,
+              get_updates_buf: 'cursor_new_1',
+              msgs: [
+                {
+                  message_id: 'msg_shared',
+                  from_user_id: 'user_new',
+                  message_type: MessageType.USER,
+                  item_list: [{ type: 1, text_item: { text: 'new hi' } }]
+                }
+              ]
+            }),
+            { status: 200 }
+          )
+        }
+        return await new Promise<Response>((_resolve, reject) => {
+          const sig = init?.signal
+          const abortNow = () => {
+            const err = new Error('aborted')
+            err.name = 'AbortError'
+            reject(err)
+          }
+          if (sig?.aborted) {
+            abortNow()
+            return
+          }
+          sig?.addEventListener('abort', abortNow, { once: true })
+        })
+      }
+
+      if (url.includes('get_bot_qrcode')) {
+        return new Response(
+          JSON.stringify({
+            qrcode: 'qr_rebind_1',
+            qrcode_img_content: 'https://liteapp.weixin.qq.com/q/Rebind?qrcode=qr_rebind_1&bot_type=3',
+            ret: 0
+          }),
+          { status: 200 }
+        )
+      }
+
+      if (url.includes('get_qrcode_status')) {
+        return new Response(
+          JSON.stringify({
+            status: 'confirmed',
+            bot_token: 'tok_new',
+            ilink_bot_id: 'bot_new',
+            ilink_user_id: 'user_new',
+            baseurl: 'https://new.ilinkai.weixin.qq.com'
+          }),
+          { status: 200 }
+        )
+      }
+
+      return new Response('{}', { status: 200 })
+    }
+
+    let savedToken: string | null = 'tok_old'
+    let savedAccount: WeChatAccountInfo | null = {
+      ilinkBotId: 'bot_old',
+      ilinkUserId: 'user_old',
+      baseUrl: DEFAULT_ILINK_BASE_URL,
+      cdnBaseUrl: DEFAULT_ILINK_CDN_BASE_URL,
+      boundAt: 1000
+    }
+    let savedBuf = 'cursor_old_1'
+    let contextToken: string | undefined = 'ctx_old'
+    let clearCtxCalls = 0
+    const logs: string[] = []
+
+    const adapter = new WeChatILinkAdapter({
+      api: new WeChatILinkApi({ fetchFn: mockFetch }),
+      getBotToken: async () => savedToken,
+      saveBotToken: async (t) => {
+        savedToken = t
+      },
+      clearBotToken: async () => {
+        savedToken = null
+      },
+      getAccount: () => savedAccount,
+      saveAccount: async (acc) => {
+        savedAccount = acc
+      },
+      getUpdatesBuf: () => savedBuf,
+      saveUpdatesBuf: async (b) => {
+        savedBuf = b
+      },
+      clearContextToken: async () => {
+        clearCtxCalls += 1
+        contextToken = undefined
+      },
+      onMessage: async (m) => {
+        if (m.from_user_id === 'user_new' && m.message_id) {
+          receivedFromNew.push(m.message_id)
+          newPollHandledResolve()
+        }
+      },
+      onStatusChange: () => undefined,
+      onQrChange: () => undefined,
+      onLog: (_lvl, msg) => logs.push(msg),
+      qrSvgPath: null,
+      sleepFn: async () => undefined
+    })
+
+    await adapter.startLongPoll()
+    await oldPollStarted
+
+    // Trigger rebind while connected
+    await adapter.startQrLogin()
+    await newPollHandled
+    adapter.dispose()
+
+    assert.equal(oldPollAborted, true)
+    assert.equal(savedToken, 'tok_new')
+    assert.equal(savedAccount?.ilinkUserId, 'user_new')
+    assert.equal(savedAccount?.ilinkBotId, 'bot_new')
+    assert.equal(savedAccount?.baseUrl, 'https://new.ilinkai.weixin.qq.com')
+    assert.equal(clearCtxCalls, 1)
+    assert.equal(contextToken, undefined)
+
+    // New long-poll started with empty cursor and new token/baseUrl
+    const firstNewIdx = getUpdatesAuthHeaders.indexOf('Bearer tok_new')
+    assert.ok(firstNewIdx >= 0)
+    assert.equal(getUpdatesCursors[firstNewIdx], '')
+    assert.ok(getUpdatesUrls[firstNewIdx].startsWith('https://new.ilinkai.weixin.qq.com/'))
+    // seenMsgIds was cleared on rebind so msg_shared is accepted on new account
+    assert.deepEqual(receivedFromNew, ['msg_shared'])
+    assert.ok(!logs.join('\n').includes('tok_new'))
+    assert.ok(!logs.join('\n').includes('tok_old'))
+  })
+
+  test('cancelQrLogin aborts QR polling and resumes previous long-poll; logout clears all credentials and caches without resuming', async () => {
+    let pollStarts = 0
+    let qrPollAborted = false
+    let firstPollBlockedResolve!: () => void
+    const firstPollBlocked = new Promise<void>((r) => {
+      firstPollBlockedResolve = r
+    })
+    let qrPollStartedResolve!: () => void
+    const qrPollStarted = new Promise<void>((r) => {
+      qrPollStartedResolve = r
+    })
+    let resumedPollResolve!: () => void
+    const resumedPoll = new Promise<void>((r) => {
+      resumedPollResolve = r
+    })
+
+    const mockFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = String(input)
+      if (url.includes('getupdates')) {
+        pollStarts += 1
+        if (pollStarts === 1) firstPollBlockedResolve()
+        if (pollStarts === 2) resumedPollResolve()
+        return await new Promise<Response>((_resolve, reject) => {
+          const sig = init?.signal
+          const abortNow = () => {
+            const err = new Error('aborted')
+            err.name = 'AbortError'
+            reject(err)
+          }
+          if (sig?.aborted) {
+            abortNow()
+            return
+          }
+          sig?.addEventListener('abort', abortNow, { once: true })
+        })
+      }
+      if (url.includes('get_bot_qrcode')) {
+        return new Response(
+          JSON.stringify({
+            qrcode: 'qr_cancel_1',
+            qrcode_img_content: 'https://liteapp.weixin.qq.com/q/Cancel?qrcode=qr_cancel_1&bot_type=3',
+            ret: 0
+          }),
+          { status: 200 }
+        )
+      }
+      if (url.includes('get_qrcode_status')) {
+        qrPollStartedResolve()
+        return await new Promise<Response>((_resolve, reject) => {
+          const sig = init?.signal
+          const abortNow = () => {
+            qrPollAborted = true
+            const err = new Error('aborted')
+            err.name = 'AbortError'
+            reject(err)
+          }
+          if (sig?.aborted) {
+            abortNow()
+            return
+          }
+          sig?.addEventListener('abort', abortNow, { once: true })
+        })
+      }
+      return new Response('{}', { status: 200 })
+    }
+
+    let savedToken: string | null = 'tok_keep'
+    let savedAccount: WeChatAccountInfo | null = {
+      ilinkBotId: 'bot_keep',
+      ilinkUserId: 'user_keep',
+      baseUrl: DEFAULT_ILINK_BASE_URL,
+      cdnBaseUrl: DEFAULT_ILINK_CDN_BASE_URL,
+      boundAt: 1000
+    }
+    let savedBuf = 'buf_keep'
+    let contextToken: string | undefined = 'ctx_keep'
+
+    const adapter = new WeChatILinkAdapter({
+      api: new WeChatILinkApi({ fetchFn: mockFetch }),
+      getBotToken: async () => savedToken,
+      saveBotToken: async (t) => {
+        savedToken = t
+      },
+      clearBotToken: async () => {
+        savedToken = null
+      },
+      getAccount: () => savedAccount,
+      saveAccount: async (acc) => {
+        savedAccount = acc
+      },
+      getUpdatesBuf: () => savedBuf,
+      saveUpdatesBuf: async (b) => {
+        savedBuf = b
+      },
+      clearContextToken: async () => {
+        contextToken = undefined
+      },
+      onMessage: async () => undefined,
+      onStatusChange: () => undefined,
+      onQrChange: () => undefined,
+      onLog: () => undefined,
+      qrSvgPath: null,
+      sleepFn: async () => undefined
+    })
+
+    await adapter.startLongPoll()
+    await firstPollBlocked
+
+    await adapter.startQrLogin()
+    await qrPollStarted
+
+    await adapter.cancelQrLogin()
+    await resumedPoll
+    assert.equal(qrPollAborted, true)
+    assert.equal(adapter.getQrState().status, 'idle')
+    assert.equal(pollStarts, 2)
+
+    // Logout must NOT resume polling and must clear token, account, buf, contextToken
+    await adapter.logout()
+    adapter.dispose()
+
+    assert.equal(savedToken, null)
+    assert.equal(savedAccount, null)
+    assert.equal(savedBuf, '')
+    assert.equal(contextToken, undefined)
+    assert.equal(adapter.getStatus().status, 'unconfigured')
+    assert.equal(pollStarts, 2)
+  })
 })
 
 describe('WeChatRouter (auth, anti-disorder file cache, commands, outbound files)', () => {

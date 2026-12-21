@@ -38,6 +38,7 @@ export interface WeChatAdapterDeps {
   saveAccount: (account: WeChatAccountInfo | null) => Promise<void>
   getUpdatesBuf: () => string
   saveUpdatesBuf: (buf: string) => Promise<void>
+  clearContextToken?: () => Promise<void>
   onMessage: (msg: WeixinMessage) => Promise<void>
   onStatusChange: (status: WeChatChannelStatus, detail: string) => void
   onQrChange: (qr: WeChatQrState) => void
@@ -79,6 +80,8 @@ export class WeChatILinkAdapter {
   private pollAbort: AbortController | null = null
   private qrGeneration = 0
   private qrAbort: AbortController | null = null
+  private wasPollingBeforeQr = false
+  private prevStatusBeforeQr: WeChatChannelStatus = 'unconfigured'
 
   private status: WeChatChannelStatus = 'unconfigured'
   private statusDetail = '尚未扫码登录微信'
@@ -137,6 +140,11 @@ export class WeChatILinkAdapter {
   async startQrLogin(): Promise<WeChatQrState> {
     if (this.disposed) {
       return this.getQrState()
+    }
+    // Preserve whether an active long-poll was running before entering QR flow (for clean cancel)
+    if (this.status !== 'qr_pending' && !this.qrAbort) {
+      this.wasPollingBeforeQr = this.pollAbort !== null
+      this.prevStatusBeforeQr = this.status
     }
     // Cancel previous QR session and stop any active long-poll before re-authenticating
     this.stopLongPollInternal()
@@ -236,7 +244,7 @@ export class WeChatILinkAdapter {
           continue
         }
 
-        if (res.status === 'scaned_but_redirect') {
+        if (res.status === 'scaned_but_redirect' || (res.status === 'binded_redirect' && res.redirect_host)) {
           if (res.redirect_host) {
             pollBaseUrl = res.redirect_host.startsWith('http')
               ? res.redirect_host
@@ -274,6 +282,7 @@ export class WeChatILinkAdapter {
           if (!res.bot_token || !res.ilink_user_id || !res.ilink_bot_id) {
             throw new Error('微信登录确认响应缺少 bot_token / ilink_user_id / ilink_bot_id')
           }
+          const prevAccount = this.deps.getAccount()
           const account: WeChatAccountInfo = {
             ilinkBotId: res.ilink_bot_id,
             ilinkUserId: res.ilink_user_id,
@@ -281,16 +290,28 @@ export class WeChatILinkAdapter {
             cdnBaseUrl: DEFAULT_ILINK_CDN_BASE_URL,
             boundAt: this.now()
           }
+          // Ensure any prior long-poll is fully stopped and stale session caches are cleared before switching credentials
+          this.wasPollingBeforeQr = false
+          this.prevStatusBeforeQr = 'unconfigured'
+          this.stopLongPollInternal()
+          this.seenMsgIds.clear()
+
           // Store bot_token exclusively in secrets:own (never in storage or logs)
           await this.deps.saveBotToken(res.bot_token)
-          await this.deps.saveAccount(account)
           await this.deps.saveUpdatesBuf('')
+          if (this.deps.clearContextToken) {
+            await this.deps.clearContextToken()
+          }
+          await this.deps.saveAccount(account)
 
           this.setQrState({
             status: 'confirmed',
             message: `已绑定微信账号 (${account.ilinkUserId.slice(0, 8)}…)`
           })
-          this.deps.onLog('info', `微信扫码登录成功（botId=${account.ilinkBotId.slice(0, 8)}…，token 已加密存入系统钥匙串）`)
+          this.deps.onLog(
+            'info',
+            `${prevAccount ? '微信换绑扫码成功' : '微信扫码登录成功'}（botId=${account.ilinkBotId.slice(0, 8)}…，token 已加密存入系统钥匙串，已重置旧会话缓存）`
+          )
           void this.startLongPoll()
           return
         }
@@ -314,16 +335,31 @@ export class WeChatILinkAdapter {
     }
   }
 
-  cancelQrLogin(): void {
+  async cancelQrLogin(options: { resumePrevious?: boolean } = {}): Promise<void> {
     this.qrGeneration += 1
     if (this.qrAbort) {
       this.qrAbort.abort()
       this.qrAbort = null
     }
-    this.setQrState({ status: 'idle' })
     const account = this.deps.getAccount()
-    if (this.status === 'qr_pending') {
-      this.setStatus(account ? 'disconnected' : 'unconfigured', account ? '已取消扫码' : '尚未扫码登录微信')
+    const shouldResume =
+      options.resumePrevious !== false && this.wasPollingBeforeQr && Boolean(account) && !this.disposed
+    const prevStatus = this.prevStatusBeforeQr
+    this.wasPollingBeforeQr = false
+    this.prevStatusBeforeQr = 'unconfigured'
+
+    this.setQrState({ status: 'idle' })
+
+    if (shouldResume) {
+      await this.startLongPoll()
+      return
+    }
+    if (this.status === 'qr_pending' || this.status === 'error') {
+      if (account && prevStatus === 'reauth_required') {
+        this.setStatus('reauth_required', '微信登录会话已过期，请重新扫码')
+      } else {
+        this.setStatus(account ? 'disconnected' : 'unconfigured', account ? '已取消扫码' : '尚未扫码登录微信')
+      }
     }
   }
 
@@ -341,6 +377,8 @@ export class WeChatILinkAdapter {
     }
 
     // Cancel any active QR login and abort any prior long-poll generation
+    this.wasPollingBeforeQr = false
+    this.prevStatusBeforeQr = 'unconfigured'
     if (this.qrAbort) {
       this.qrGeneration += 1
       this.qrAbort.abort()
@@ -474,11 +512,20 @@ export class WeChatILinkAdapter {
   }
 
   async logout(): Promise<void> {
+    this.wasPollingBeforeQr = false
+    this.prevStatusBeforeQr = 'unconfigured'
     this.stopLongPollInternal()
-    this.cancelQrLogin()
+    this.qrGeneration += 1
+    if (this.qrAbort) {
+      this.qrAbort.abort()
+      this.qrAbort = null
+    }
     await this.deps.clearBotToken()
-    await this.deps.saveAccount(null)
     await this.deps.saveUpdatesBuf('')
+    if (this.deps.clearContextToken) {
+      await this.deps.clearContextToken()
+    }
+    await this.deps.saveAccount(null)
     this.seenMsgIds.clear()
     this.setQrState({ status: 'idle' })
     this.setStatus('unconfigured', '已退出微信登录并清除钥匙串 Token')
