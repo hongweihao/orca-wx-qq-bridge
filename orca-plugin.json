@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "wx-qq-bridge",
   "name": "微信 & QQ Bridge",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "把 Orca Bot 接入微信与 QQ：微信官方 iLink 扫码私聊、QQ 官方机器人私聊与群 @，支持双向文件传输、出站安全门禁与敏感信息脱敏，零外部运行时依赖。",
   "homepage": "https://github.com/hongweihao/orca-wx-qq-bridge",
   "license": "MIT",
